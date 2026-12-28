@@ -1,0 +1,53 @@
+# Pack format 1
+
+`pc/bootpack.py` writes one folder that goes on the stick. It holds BMW data from your own unit: do not share it.
+
+```
+OUT/
+  unit/                 only to compare, never written to flash
+    fs0p0.bin           0x0000000..0x01bffff  whole partition fs0p0 (IPL, FPGA image, its recovery copy)
+    fs0p2-head.bin      0x0280000..0x067ffff  start of fs0p2, up to the splash sectors
+    fs0p4.bin           0x6d80000..0x72bffff  whole partition fs0p4 (emergency system)
+  stock/                the original picture; same files as every other pack
+  <name>/
+    manifest.txt        written last: a pack without it is incomplete
+    original.bin        0x0680000..0x073ffff  786432 bytes, what the unit has now if it is stock
+    patched.bin         0x0680000..0x073ffff  786432 bytes, what to write (in stock/ equal to original.bin)
+    fpga.bin            0x0040000..0x007ffff  262144 bytes, FPGA sector: erased to arm the recovery, then written back
+```
+
+Addresses are chip offsets in `/dev/fs0`. All ranges are whole 256 KiB erase sectors.
+
+`manifest.txt` is ASCII, LF line ends, `key=value`, no spaces or quotes, always in this order:
+
+```
+format=1
+name=bmw-m-1280x480
+original_sha256=<64 hex digits>
+patched_sha256=<64 hex digits>
+fpga_sha256=<64 hex digits>
+```
+
+`name` equals the folder name and has only `a-z`, `0-9` and `-`. `unit` is never a pack name. Refuse an unknown `format`.
+
+## Notes for the flasher
+
+- **The unit has no hash tool.** The flash backup (not the hard disk) was searched: no sha256sum, md5sum, cksum, openssl or dd. The hashes are
+  for the PC. On the unit compare bytes with `/mnt/EFS_RO/opt/bin/cmp`. The emergency system has its own `/opt/bin/cmp`.
+- The firmware's `cmp` has no skip option, so a range in the middle of the flash cannot be compared directly. The files are cut so
+  that joining them gives the start of a partition: `fs0p2-head.bin` + `original.bin` (or `patched.bin`) = the first 0x4c0000
+  bytes of `/dev/fs0p2`. Its strings say it prints `cmp: EOF on <file>` when the shorter file matched up to its end, which
+  would tell "same start" from "different". Test this before relying on it.
+- `fs0p0.bin` and `fs0p4.bin` cover their partitions, so a plain `cmp` works. The start of fs0p4 is computed from the partition
+  sizes, not read from the unit.
+- A unit that already has another pack does not match `original.bin`. It matches that pack's `patched.bin`. The rest
+  (`unit/`, `fpga.bin`) must match in every case.
+- All packs in one folder come from the same backup; the builder refuses to mix.
+
+## What the builder guarantees
+
+- The backup is a full 128 MiB dump, all checksums of the normal and the emergency image are right, and the FPGA image equals its recovery copy.
+- Outside `etc/splash_wide.png` and `etc/splash_narrow.png` every unpacked file is unchanged; only the file system checksum changes with them.
+- Pictures are 8-bit RGB PNG without extra chunks, 1280x480 and 800x480, followed by zeros up to the old file size.
+- The compressed stream is not longer than the old one. Zeros fill the gap, so the end mark and the trailer stay in place.
+- The finished image is unpacked and checked again before a pack is written.
