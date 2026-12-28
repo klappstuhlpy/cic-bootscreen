@@ -138,7 +138,7 @@ Tools in the normal system: `/bin/flashit` and `/usr/bin/flashctl`. `flashit` op
 | `-f` file | file to program. **Without `-d` it does not erase first** | PROVEN |
 | `-d` | erase before programming | PROVEN |
 | `-p` | device, default `/dev/fs0` | PROVEN / default INFERRED |
-| `-x` | probably verify | INFERRED |
+| `-x` | skip the read-back and compare that `flashit` otherwise always does (corrected in Task 2, see flasher.md) | PROVEN |
 
 A raw `write()` or `cp` to `/dev/fs0p2` without an erase only clears bits and would damage the image.
 
@@ -188,5 +188,5 @@ Before the first write on the car:
 - The emergency system has never been started on this car. USB script, telnet and E-Sys there are untested.
 - What a unit does with broken compressed data (hang or reboot loop).
 - Whether a reset by the IOC can happen while the driver is erasing.
-- `flashit -x`, and whether `flashit` returns an error code after a failed compare. The tool should compare by itself with `cmp`.
+- (Answered in flasher.md: `flashit` compares by itself and ends with 1 on an error.) The tool still compares by itself with `cmp`.
 - Whether BMW diagnosis notices the changed p2.

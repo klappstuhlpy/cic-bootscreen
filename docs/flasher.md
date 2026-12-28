@@ -1,0 +1,83 @@
+# Flasher (`car/flash.sh`)
+
+Runs on the unit under `/bin/ksh`. **Never run on a real unit.** Input: packs from `pc/bootpack.py` (`pack-format.md`).
+
+```
+ksh flash.sh PACKS check            read only: state of the FPGA sector, picture in the flash
+ksh flash.sh PACKS apply NAME yes   write a pack; NAME stock = restore the original
+ksh flash.sh PACKS arm yes          recovery test: erase the FPGA sector only, fs0p2 is not touched
+```
+
+`PACKS` is an absolute path, for example `/fs/usb0/packs`. Working files and `report.txt` are in `/mnt/hbuser/bootscreen` (hard disk,
+about 10 MB). The report is also copied to `PACKS/report.txt` at the end. Do not send the script's output to a file on the stick: the
+stick may be pulled after the first erase, nothing else is read from it then.
+
+| Exit code | Meaning |
+|---|---|
+| 0 | done |
+| 1 | refused, flash not written |
+| 2 | failed, but an old or the original picture is complete and the unit starts normally |
+| 3 | **left in recovery mode**: run `apply` again now. Do not leave the unit like this |
+
+`check` also gives 3 when it finds a unit in recovery mode, and `arm` always ends with 3 when it worked.
+
+## What it does
+
+1. Copies everything it will need to the hard disk and compares the two copies of each picture and of the FPGA sector there. Checks sizes.
+2. Compares the flash with the unit's own backup: `/dev/fs0` from 0 to 0x73ffff in one go, and the whole recovery system (`/dev/fs0p4`).
+   The picture must be stock or one of the packs on the stick. Otherwise it refuses.
+3. Erases the FPGA sector 0x40000-0x7ffff and compares that it is empty. A start now leads to the recovery system.
+4. Erases and writes 0x680000-0x73ffff, compares. Three tries, then the original picture, three tries.
+5. Only if step 4 compared equal: erases and writes the FPGA sector, compares everything again from 0 to 0x73ffff.
+   If the picture is not equal in this last comparison, the FPGA sector is erased again.
+
+The state is always read from the flash, never from a saved file. After a power loss, run the same command again (or `apply stock yes`).
+If the unit was restarted in between, that is in the recovery system: same script, same stick, same paths.
+A partly erased or partly written FPGA sector is recognised (everything else must match) and erased again first.
+
+HUP, INT, TERM and PIPE are ignored, so a lost telnet session does not stop it. A lock in RAM stops a second copy; it is gone after a restart.
+
+## Evidence for the tools
+
+From this car's firmware (FS0.IMG), by disassembly unless marked. "Emulator" = run for real: the car's `ksh`, `cat`, `cp`, `cmp`, `flashit`
+and the car's `devf-generic` with the car's options, on an emulated CFI NOR chip holding a copy of the 128 MiB backup.
+
+| Fact | Source |
+|---|---|
+| Normal system: `ksh cp mkdir` (boot image), `cat flashit sync rm` (root image), `cmp` in `/mnt/EFS_RO/opt/bin`. Recovery system: all but `sync`, `cmp` in `/opt/bin` | file lists |
+| Not on the unit: `dd`, `head`, `stat`, any hash tool; `ls` is missing in the normal system's images | file lists |
+| `/mnt/hbuser` is mounted read-write at the same place in the recovery system (`boot_BL.sh`, `mnt_hd.sh`, `/etc/fstab`) | scripts |
+| The recovery system starts the same `proc_scriptlauncher` for USB sticks | `boot_BL.sh` |
+| `flashit` works on `/dev/fs0` with absolute offsets; a script of the unit itself uses `flashit -a 0x00040000 -e 0x000C0000` | binary, EFS_RO |
+| `flashit -a A -e LEN`: erases whole sectors from A rounded down to A+LEN rounded up, then reads back that it is empty | binary |
+| `flashit -a A -f FILE`: programs without erasing. With `-d` it erases the sectors first. Then it reads back and compares. Length = file size | binary |
+| `flashit -x` **skips** this comparison (research-flash.md guessed the opposite) | binary |
+| `flashit` ends with 1 on every error, 0 otherwise. The script does not rely on it | binary |
+| `cmp`: `- FILE differ: char N, line L` with N from 1 and exit 1; different length `cmp: EOF on NAME`, exit 1 (2 if `-l` had printed differences) | binary, emulator |
+| `cmp` treats a read error like the end of the file. So "EOF on" is never taken as "equal": a byte that must differ stands behind the data and its position is checked | binary |
+| `/dev/fs0` can be erased and written while its file systems are mounted, also with the driver options of the normal system (`-R`) | emulator |
+| Before each erase the driver asks the chip if the sector is write protected (command 0xC0); if so, `flashit` fails with "Read-only file system" and nothing is changed | emulator, seen on the bus |
+| Sector size 256 KiB, partitions fs0p0 to fs0p7 as in research-flash.md | emulator, driver output |
+| The IPL takes the recovery FPGA image if the first sector is empty **or** if loading it into the FPGA fails (then the next `.HDG` image is used, and with it the EMERGENCY system) | IPL 0x80003d64-0x80003d9a, 0x80002c40 |
+
+The emulated chip is QEMU's `pflash_cfi02` with a private change: 128 MiB, 256 KiB sectors, buffered programming, and "not protected" as
+the answer to 0xC0. On it `check`, `apply`, `apply stock`, `arm`, and a kill in the middle of writing followed by a new start with the
+driver options of the recovery system were run. The hard disk was replaced by RAM, the USB stick by files in the boot image.
+
+## Not proven
+
+- Nothing was run on hardware. The recovery system has never been started on this car. Do the recovery test (`arm`) first.
+- That no sector is write protected in the real chip. BMW's own programming application only uses the erase command, never the unlock
+  command, and a script of the unit erases the FPGA sector with plain `flashit`. A protected FPGA sector would end with exit code 2
+  before anything has changed. Protected picture sectors, with stock in the flash: also 2, after the FPGA sector is written back.
+- That a **partly** written or erased FPGA sector always makes the FPGA load fail: it follows from the load check in the IPL, not tested.
+  BMW's own programming has the same window.
+- If the last comparison finds a broken picture *and* the FPGA sector then cannot be erased three times, nothing protects the next start.
+  The report says not to switch off.
+- Whether the unit goes to sleep or is reset by the IOC during a long run. Charger on, ignition on.
+
+## Tests
+
+`car/test_flash.py`, Linux with `mksh`: `cd car && python3 -m unittest -v test_flash` (about 25 minutes). Fake 128 MiB flash, fake `flashit`
+with NOR behaviour (writing only clears bits, erase per sector). Power off at every tool call and in the middle of every erase and write,
+errors once and permanent, wrong unit, damaged packs, full disk, stick pulled. After each: never a normal start with a broken picture.

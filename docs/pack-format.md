@@ -39,7 +39,7 @@ fpga_sha256=<64 hex digits>
 - The firmware's `cmp` has no skip option, so a range in the middle of the flash cannot be compared directly. The files are cut so
   that joining them gives the start of a partition: `fs0p2-head.bin` + `original.bin` (or `patched.bin`) = the first 0x4c0000
   bytes of `/dev/fs0p2`. Its strings say it prints `cmp: EOF on <file>` when the shorter file matched up to its end, which
-  would tell "same start" from "different". Test this before relying on it.
+  would tell "same start" from "different". It does, but a read error looks the same, so `car/flash.sh` does not rely on it (flasher.md).
 - **Check `fpga.bin` before erasing anything:** `fs0p0-head.bin` + `fpga.bin` + `fs0p0-tail.bin` must be equal to all of `/dev/fs0p0`.
   This proves the copy that is written back later, and the recovery copy at 0x100000.
 - **Check `patched.bin` before erasing anything:** copy `patched.bin` and `patched.chk` to the hard disk, compare the two copies there,
