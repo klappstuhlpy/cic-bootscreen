@@ -5,8 +5,9 @@
 #   flash.sh PACKS apply NAME yes   write a pack; "stock" restores the original
 #   flash.sh PACKS arm yes          recovery test: only erase the FPGA sector, so that the next start is the recovery system
 #
-# Exit code: 0 done, 1 refused and flash not written, 2 failed but the old or original picture is complete and the unit starts normally,
-# 3 the unit is LEFT IN RECOVERY MODE: run "apply" again (also from the recovery system) before it is used.
+# Exit code (docs/flasher.md): 0 done, 1 refused, nothing written, the unit starts normally, 2 failed, but the old or original picture is
+# complete and the unit starts normally, 3 the unit is LEFT IN RECOVERY MODE, 4 the picture is BROKEN and recovery mode is off,
+# 5 refused, nothing written, and it is not known how the unit starts.
 #
 # Write order (docs/research-flash.md): erase the FPGA sector (from then on a start leads to the recovery system), write and compare
 # the splash sectors, and only then write the FPGA sector back. What to do is always read from the flash, never from a saved state,
@@ -24,7 +25,17 @@ export PATH
 FPGA1=262145 FPGA2=524288 SPLASH1=6815745 END=7602177
 
 say() { echo "$*"; echo "$*" >> "$W/report.txt"; } 2>/dev/null
-refuse() { say "REFUSED: $*"; say "The flash was not written."; exit 1; }
+refuse() {
+    case $STATE in
+        armed|partial) left "REFUSED: $* (nothing was written)" ;;
+        broken) broken "REFUSED: $* (nothing was written)" ;;
+        intact) say "REFUSED: $*"; say "The flash was not written. The unit starts normally."; exit 1 ;;
+    esac
+    say "REFUSED: $*"
+    say "The flash was not written. NOT KNOWN: whether the unit starts normally. If an earlier run left it in recovery mode or with a"
+    say "broken picture, that is still so."
+    exit 5
+}
 left() {
     say "$*"
     say "**************************************************************"
@@ -35,15 +46,24 @@ left() {
     say "**************************************************************"
     exit 3
 }
+broken() {
+    say "$*"
+    say "**************************************************************"
+    say "THE PICTURE IN THE FLASH IS BROKEN AND RECOVERY MODE IS OFF."
+    say "The next start would be the normal one with the broken picture. The unit may then not start any more."
+    say "DO NOT SWITCH OFF, DO NOT RESTART. Keep the power on and run now: apply stock yes"
+    say "**************************************************************"
+    exit 4
+}
 
 # at SPLASH FPGA: POS = first byte where the flash differs from the unit's own content with these two in it.
-# POS = END: everything up to the end of the splash sectors is equal. The byte after it is the "i" of the root file system; $W/blank
+# POS = END: everything up to the end of the splash sectors is equal. The byte after it is the "i" of the root file system; "blank"
 # (0xff) stands against it, so a short read of a file or of the device can never look like "equal".
 # The device is read from its start, so this also proves that the offsets given to flashit are the right ones.
 # fs0p1 is a mounted file system and may change between the two reads: try again.
 at() {
     for try in 1 2 3; do
-        m=$(cat "$W/p0-head" "$2" "$W/p0-tail" "${DEV}p1" "$W/p2-head" "$1" "$W/blank" 2>/dev/null | cmp - "$DEV" 2>/dev/null)
+        m=$(cat "${O}p0-head" "$2" "${O}p0-tail" "${DEV}p1" "${O}p2-head" "$1" "${O}blank" 2>/dev/null | cmp - "$DEV" 2>/dev/null)
         case $m in
             *" differ: char "[1-9]*,*) POS=${m##* char }; POS=${POS%%,*} ;;
             *) POS=0 ;;
@@ -55,24 +75,27 @@ at() {
 }
 in_fpga() { [ "$1" -ge $FPGA1 ] && [ "$1" -le $FPGA2 ]; }
 
-# Neither the FPGA data nor empty (power lost while erasing or writing it): is everything else this unit?
+# Neither the FPGA data nor empty (power lost while erasing or writing it): is everything else up to the picture this unit?
+# A letter stands against the first byte of the picture. That difference must be seen, otherwise the comparison has ended too early. The
+# byte in the flash cannot be both letters.
 only_fpga_differs() {
-    cat "$W/p0-head" "$W/blank" "$W/p0-tail" "${DEV}p1" "$W/p2-head" 2>/dev/null | cmp -l - "$DEV" 2>/dev/null | {
-        r=1
-        while read p rest; do
-            in_fpga "$p" && r=0 || { r=1; break; }
-        done
-        [ $r = 0 ]
-    }
+    for x in x y; do
+        { cat "${O}p0-head" "${O}blank" "${O}p0-tail" "${DEV}p1" "${O}p2-head"; print -n $x; } 2>/dev/null | cmp -l - "$DEV" 2>/dev/null | {
+            while read p rest; do in_fpga "$p" || break; done
+            [ "$p" = $SPLASH1 ]
+        } && return 0
+    done
+    return 1
 }
 
 # STATE: intact (normal start), armed (FPGA sector empty), partial (FPGA sector broken), other (not this unit)
+# main() adds: broken (FPGA sector good, picture sectors half written), empty (not known)
 state() {
     STATE=other
-    at "$W/stock.bin" "$W/fpga.bin"
+    at "${O}stock.bin" "${O}fpga.bin"
     if [ $POS -ge $SPLASH1 ]; then STATE=intact; return; fi
     in_fpga $POS || return
-    at "$W/stock.bin" "$W/blank"
+    at "${O}stock.bin" "${O}blank"
     if [ $POS -ge $SPLASH1 ]; then STATE=armed; return; fi
     in_fpga $POS && only_fpga_differs && STATE=partial
 }
@@ -85,18 +108,18 @@ flash() {
 arm() {
     for try1 in 1 2 3; do
         flash -a 40000 -e 40000
-        at "$W/stock.bin" "$W/blank"
+        at "${O}stock.bin" "${O}blank"
         [ $POS -ge $SPLASH1 ] && return 0
         say "Erasing the FPGA sector: not empty, try $try1"
     done
     return 1
 }
 
-# splash FILE SECOND_COPY
+# splash FILE SECOND_COPY FPGA: FPGA = what the FPGA sector contains now
 splash() {
     for try1 in 1 2 3; do
         flash -a 680000 -d -f "$1"
-        at "$2" "$W/blank"
+        at "$2" "$3"
         [ $POS = $END ] && return 0
         say "Writing the picture: not equal, try $try1"
     done
@@ -106,23 +129,45 @@ splash() {
 # disarm SPLASH: write the FPGA sector back. Erases it first in every case: an erase that was cut off can look complete.
 disarm() {
     for try1 in 1 2 3; do
-        flash -a 40000 -d -f "$W/fpga.bin"
-        at "$1" "$W/fpga.chk"
+        flash -a 40000 -d -f "${O}fpga.bin"
+        at "$1" "${O}fpga.chk"
         [ $POS = $END ] && return 0
         say "Writing the FPGA sector: not equal, try $try1"
         [ $POS -ge $SPLASH1 ] && break          # FPGA good but picture not: the one state that must not stay
     done
-    arm || say "THE FPGA SECTOR CANNOT BE ERASED. Do not switch off and do not restart before this command has ended with OK."
+    arm && return 1
+    at "$1" "${O}fpga.chk"
+    [ $POS = $END ] && return 0
+    [ $POS -ge $SPLASH1 ] && repair
+    in_fpga $POS || broken "FAILED: the flash cannot be compared any more"
     return 1
 }
 
-copy() { cp "$P/$1" "$W/$2" || refuse "cannot copy $1 to $W (missing, damaged stick or disk full)"; }
-same() { cmp "$W/$1" "$W/$2" > /dev/null 2>&1 || refuse "$3"; }
-# cmp -l reads on after a difference and complains (stderr) if one file is shorter
-length() {
-    m=$(cmp -l "$W/$1" - 2>&1 > /dev/null)
-    [ -z "$m" ] || refuse "$1 has a wrong size"
+# FPGA sector good, picture broken, and no way to switch recovery mode on: writing the picture without it cannot make this worse.
+repair() {
+    say "Recovery mode cannot be switched on. Writing the original picture without it."
+    splash "${O}stock.bin" "${O}stock.chk" "${O}fpga.chk" && original_back
+    broken "FAILED: the original picture could not be written"
 }
+
+original_back() {
+    rm -f "$W/writing"
+    [ "$NAME" = stock ] && { say "OK: stock is in the flash, recovery mode is off."; exit 0; }
+    say "FAILED: $NAME was not written. The original picture is in the flash, the unit starts normally."
+    exit 2
+}
+
+# The unit's own content, in two sets of files on the hard disk (O = path and start of the file names):
+#   saved-   checked, and it matched this flash. Written before the first erase. Only replaced if it no longer passes the checks and the
+#            comparison with the flash, and only by a set that does. As long as it is good, the stick is not needed for "apply stock".
+#   stick-   fresh copy from the stick, may be damaged
+SET="p0-head p0-tail p2-head p4 blank fpga.bin fpga.chk stock.bin stock.chk"
+
+copy() { cp "$P/$1" "$2" || { WHY="cannot copy $1 to $W (missing, damaged stick or disk full)"; return 1; }; }
+same() { cmp "$1" "$2" > /dev/null 2>&1 || { WHY=$3; return 1; }; }
+# cmp -l reads on after a difference and complains (stderr) if one file is shorter
+length() { m=$(cmp -l "$1" - 2>&1 > /dev/null); [ -z "$m" ]; }
+picture_length() { cat "${O}blank" "${O}blank" "${O}blank" | length "$1"; }
 
 pack_ok() {
     format= name=
@@ -132,91 +177,169 @@ pack_ok() {
     [ "$format" = 1 ] && [ "$name" = "$1" ]
 } 2>/dev/null
 
-# Everything that is needed after the first erase goes to the hard disk and is checked there.
-prepare() {
-    for t in cat cp cmp flashit; do command -v $t > /dev/null || refuse "$t not found on this unit"; done
-    pack_ok "$NAME" || refuse "$NAME is not a complete pack"
-    pack_ok stock || refuse "the pack stock is missing"
-    copy unit/fs0p0-head.bin p0-head
-    copy unit/fs0p0-tail.bin p0-tail
-    copy unit/fs0p2-head.bin p2-head
-    copy "$NAME/fpga.bin" fpga.bin
-    copy stock/fpga.bin fpga.chk
-    copy stock/original.bin stock.bin
-    copy stock/patched.chk stock.chk
-    copy "$NAME/original.bin" original
-    copy "$NAME/patched.bin" new.bin
-    copy "$NAME/patched.chk" new.chk
-    print -n '\0377' > "$W/blank" || refuse "cannot write to $W"
-    for i in 1 2 3 4 5 6 7 8 9; do              # 1 byte * 4^9 = 256 KiB
-        cat "$W/blank" "$W/blank" "$W/blank" "$W/blank" > "$W/tmp" && cp "$W/tmp" "$W/blank" || refuse "cannot write to $W"
+from_stick() {
+    pack_ok stock || { WHY="the pack stock is missing"; return 1; }
+    copy unit/fs0p0-head.bin "${O}p0-head" && copy unit/fs0p0-tail.bin "${O}p0-tail" && copy unit/fs0p2-head.bin "${O}p2-head" &&
+        copy unit/fs0p4.bin "${O}p4" && copy stock/fpga.bin "${O}fpga.bin" && copy stock/original.bin "${O}stock.bin" &&
+        copy stock/patched.chk "${O}stock.chk" || return 1
+    # Second copy of the FPGA sector: from another pack. A damaged file must not pass as "the FPGA sector in the flash is broken".
+    for d in "$NAME" "$P"/*; do
+        d=${d##*/}
+        [ "$d" != unit ] && [ "$d" != stock ] && copy "$d/fpga.bin" "${O}fpga.chk" 2>/dev/null &&
+            same "${O}fpga.bin" "${O}fpga.chk" && break
+        d=
     done
-    sync 2>/dev/null
-    same fpga.bin fpga.chk "the two copies of the FPGA sector differ: damaged stick, or packs of different backups"
-    same stock.bin stock.chk "the two copies of the original picture differ: damaged stick"
-    same stock.bin original "$NAME was built from another backup than stock"
-    same new.bin new.chk "the two copies of $NAME differ: damaged stick"
-    length fpga.bin < "$W/blank"
-    for f in stock.bin new.bin; do cat "$W/blank" "$W/blank" "$W/blank" | length $f; [ $? = 0 ] || exit 1; done
+    [ -n "$d" ] || { WHY="no pack has the same FPGA sector as stock (damaged stick, or stock is the only pack)"; return 1; }
+    WHY="cannot write to $W"
+    print -n '\0377' > "${O}blank" || return 1
+    for i in 1 2 3 4 5 6 7 8 9; do              # 1 byte * 4^9 = 256 KiB
+        cat "${O}blank" "${O}blank" "${O}blank" "${O}blank" > "$W/tmp" && cp "$W/tmp" "${O}blank" || return 1
+    done
 }
 
-# ACTIVE = name of the pack in the flash, $W/cur = its picture sectors. FPGA = what the FPGA sector should be compared with
+set_ok() {
+    same "${O}fpga.bin" "${O}fpga.chk" "the two copies of the FPGA sector differ" &&
+        same "${O}stock.bin" "${O}stock.chk" "the two copies of the original picture differ" || return 1
+    WHY="the empty sector is not empty"          # compared with itself one byte later: all bytes are the same, and the first is 0xff
+    [ -z "$({ print -n '\0377'; cat "${O}blank"; } 2>/dev/null | cmp - "${O}blank" 2>/dev/null)" ] || return 1
+    WHY="the FPGA sector or the original picture has a wrong size"
+    length "${O}fpga.bin" < "${O}blank" && picture_length "${O}stock.bin"
+}
+
+# Finds a good set, and with it the STATE. Refuses if there is none.
+originals() {
+    good= known=
+    for O in "$W/saved-" "$W/stick-"; do
+        [ "$O" = "$W/saved-" ] || from_stick || continue
+        set_ok || continue
+        state
+        if [ $STATE = other ]; then
+            WHY="the flash is not the one these packs were built from (first difference: byte $POS)"
+            continue
+        fi
+        [ -n "$good" ] || good=$O known=$STATE
+        same "${O}p4" "${DEV}p4" && { RECOVERY=ok; return; }
+    done
+    O=$good STATE=$known RECOVERY=different
+    [ -n "$O" ] || refuse "$WHY"
+}
+
+save() {
+    [ "$O" = "$W/saved-" ] && return
+    for f in $SET; do
+        cp "$O$f" "$W/saved-$f" && same "$O$f" "$W/saved-$f" || refuse "cannot write to $W (disk full?)"
+    done
+    O=$W/saved-
+}
+
+# NEW.bin, NEW.chk = the picture to write, on the hard disk and checked
+new_picture() {
+    NEW=${O}stock
+    [ "$NAME" = stock ] && return
+    NEW=$W/new
+    pack_ok "$NAME" || refuse "$NAME is not a complete pack"
+    copy "$NAME/original.bin" "$W/tmp" && same "$W/tmp" "${O}stock.bin" "$NAME was built from another backup, or damaged stick" &&
+        copy "$NAME/fpga.bin" "$W/tmp" && same "$W/tmp" "${O}fpga.bin" "$NAME was built from another backup, or damaged stick" &&
+        copy "$NAME/patched.bin" "$NEW.bin" && copy "$NAME/patched.chk" "$NEW.chk" &&
+        same "$NEW.bin" "$NEW.chk" "the two copies of $NAME differ: damaged stick" || refuse "$WHY"
+    picture_length "$NEW.bin" || refuse "$NAME has a wrong size"
+}
+
+# ACTIVE = name of the pack in the flash, CUR = its picture sectors
 find_active() {
-    ACTIVE=
-    for d in stock "$NAME" "$P"/*; do           # ponytail: reads 7 MB of flash per pack; remember the last name if that is too slow
+    ACTIVE=stock CUR=${O}stock.chk
+    at "$CUR" "${O}fpga.bin"
+    [ $POS = $END ] && return 0
+    CUR=$W/cur
+    for d in "$NAME" "$P"/*; do                 # ponytail: reads 7 MB of flash per pack; remember the last name if that is too slow
         d=${d##*/}
-        [ "$d" != unit ] && pack_ok "$d" && cp "$P/$d/patched.bin" "$W/cur" || continue
-        at "$W/cur" "$1"
+        [ "$d" != unit ] && [ "$d" != stock ] && pack_ok "$d" && cp "$P/$d/patched.bin" "$CUR" || continue
+        at "$CUR" "${O}fpga.bin"
         if [ $POS = $END ]; then ACTIVE=$d; return 0; fi
     done
     return 1
 }
 
 main() {
-    P=$1 CMD=$2 NAME=stock
+    P=$1 CMD=$2 NAME=stock STATE=
     case $CMD in
         check) OK=yes ;;
         arm) OK=$3 ;;
         apply) NAME=$3 OK=$4 ;;
-        *) echo "usage: flash.sh PACKS check | apply NAME yes | arm yes"; exit 1 ;;
+        *) echo "usage: flash.sh PACKS check | apply NAME yes | arm yes"; exit 5 ;;
     esac
-    [ -d "$W" ] || mkdir "$W" || { echo "REFUSED: cannot create $W"; exit 1; }
+    [ -d "$W" ] || mkdir "$W" || { echo "REFUSED: cannot create $W"; exit 5; }
     # a lost telnet session or a closed window must not stop it half way
     trap '' HUP INT TERM PIPE
-    ( set -C; : > "$LOCK" ) 2>/dev/null || { echo "REFUSED: already running (or restart the unit first)"; exit 1; }
+    ( set -C; : > "$LOCK" ) 2>/dev/null || {
+        echo "REFUSED: already running. Wait until it has ended. Do not restart the unit because of this message."
+        echo "Only if it surely no longer runs (it was killed): delete $LOCK and run this again."
+        exit 5
+    }
     trap 'cp "$W/report.txt" "$P/report.txt" 2>/dev/null; rm -f "$LOCK"' EXIT
     echo "== $CMD $NAME" > "$W/report.txt"
 
     case $NAME in ''|unit|*[!a-z0-9-]*) refuse "bad pack name" ;; esac
     [ "$OK" = yes ] || refuse "not confirmed"
-    prepare
-    state
+    for t in cat cp cmp rm flashit; do command -v $t > /dev/null || refuse "$t not found on this unit"; done
+    originals
     say "FPGA sector: $STATE"
-    [ $STATE != other ] || refuse "the flash is not the one these packs were built from (first difference: byte $POS)"
-    RECOVERY=ok
-    cmp "$P/unit/fs0p4.bin" "${DEV}p4" > /dev/null 2>&1 || RECOVERY=different
 
     if [ $STATE = intact ]; then
-        find_active "$W/fpga.bin" || refuse "the picture in the flash is unknown. Put the pack that was written last on the stick"
-        say "Picture: $ACTIVE"
-        [ $RECOVERY = ok ] || refuse "the recovery system in the flash differs from the backup"
-        [ $CMD = check ] && exit 0
-        if [ $CMD = apply ]; then
-            at "$W/new.chk" "$W/fpga.chk"
-            if [ $POS = $END ]; then say "OK: $NAME is already in the flash."; exit 0; fi
+        if find_active; then
+            say "Picture: $ACTIVE"
+        elif [ -f "$W/writing" ]; then
+            # Everything else is this unit, and this script was writing these sectors and has not finished: its own half written picture.
+            STATE=broken
+            say "Picture: BROKEN, left by a run that did not finish"
+        else
+            STATE=
+            refuse "the picture in the flash is unknown. Put the pack that was written last on the stick"
         fi
-    else
-        [ $RECOVERY = ok ] || say "WARNING: the recovery system in the flash differs from the backup"
-        [ $CMD = apply ] || left "The FPGA sector is $STATE."
+    fi
+    if [ $RECOVERY != ok ]; then
+        case $STATE in
+            intact|partial) refuse "the recovery system in the flash differs from the backup" ;;
+            *) say "WARNING: the recovery system in the flash differs from the backup" ;;
+        esac
+    fi
+    if [ $CMD = check ]; then
+        case $STATE in
+            intact) exit 0 ;;
+            broken) broken "Nothing was written." ;;
+            *) left "The FPGA sector is $STATE." ;;
+        esac
+    fi
+    [ $CMD = arm ] && [ $STATE != intact ] && [ $STATE != broken ] && left "The FPGA sector is $STATE."
+    if [ $CMD = apply ]; then
+        new_picture
+        if [ $STATE = intact ]; then
+            at "$NEW.chk" "${O}fpga.chk"
+            if [ $POS = $END ]; then rm -f "$W/writing"; say "OK: $NAME is already in the flash."; exit 0; fi
+        fi
     fi
 
+    save
+    # from here until a good end: a picture that is not known is a half written one
+    : > "$W/writing" || refuse "cannot write to $W"
+    sync 2>/dev/null
+
     if [ $STATE != armed ]; then
+        [ $RECOVERY = ok ] || repair            # only "broken" comes here with a recovery system that is not known: do not start it
         say "Do not switch off, do not leave the unit alone. Erasing the FPGA sector."
         if ! arm; then
-            # the picture sectors were not touched, so the FPGA sector alone brings the old state back
             if [ $STATE = intact ]; then
-                at "$W/cur" "$W/fpga.chk"
-                [ $POS = $END ] || disarm "$W/cur" && { say "FAILED: could not erase. The old picture is still there, the unit starts normally."; exit 2; }
+                # the picture sectors were not touched, so the FPGA sector alone brings the old state back
+                at "$CUR" "${O}fpga.chk"
+                [ $POS = $END ] || disarm "$CUR" && {
+                    rm -f "$W/writing"
+                    say "FAILED: could not erase. The old picture is still there, the unit starts normally."
+                    exit 2
+                }
+            elif [ $STATE = broken ]; then
+                at "${O}stock.chk" "${O}fpga.chk"
+                [ $POS -ge $SPLASH1 ] && repair
+                in_fpga $POS || broken "FAILED: the flash cannot be compared any more"
             fi
             left "FAILED: the FPGA sector could not be erased"
         fi
@@ -225,18 +348,17 @@ main() {
     say "Recovery mode is on: a restart now starts the recovery system."
     [ $CMD = arm ] && left "Recovery test: only the FPGA sector was erased."
 
-    at "$W/new.chk" "$W/blank"
-    if [ $POS = $END ]; then
-        say "The picture sectors are already right."
-    elif say "Writing the picture."; ! splash "$W/new.bin" "$W/new.chk"; then
+    # Also if the picture sectors look right already: a write that was cut off can look complete.
+    say "Writing the picture."
+    if ! splash "$NEW.bin" "$NEW.chk" "${O}blank"; then
         say "$NAME could not be written. Writing the original picture back."
-        splash "$W/stock.bin" "$W/stock.chk" || left "FAILED: the original picture could not be written either"
-        disarm "$W/stock.chk" || left "FAILED: the FPGA sector could not be written"
-        say "FAILED: $NAME was not written. The original picture is in the flash, the unit starts normally."
-        exit 2
+        splash "${O}stock.bin" "${O}stock.chk" "${O}blank" || left "FAILED: the original picture could not be written either"
+        disarm "${O}stock.chk" || left "FAILED: the FPGA sector could not be written back"
+        original_back
     fi
     say "Writing the FPGA sector back."
-    disarm "$W/new.chk" || left "FAILED: the FPGA sector could not be written"
+    disarm "$NEW.chk" || left "FAILED: the FPGA sector could not be written back"
+    rm -f "$W/writing"
     say "OK: $NAME is in the flash, recovery mode is off. Restart the unit to see it."
     exit 0
 }

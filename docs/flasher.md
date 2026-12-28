@@ -5,37 +5,54 @@ Runs on the unit under `/bin/ksh`. **Never run on a real unit.** Input: packs fr
 ```
 ksh flash.sh PACKS check            read only: state of the FPGA sector, picture in the flash
 ksh flash.sh PACKS apply NAME yes   write a pack; NAME stock = restore the original
-ksh flash.sh PACKS arm yes          recovery test: erase the FPGA sector only, fs0p2 is not touched
+ksh flash.sh PACKS arm yes          recovery test: erase the FPGA sector only, fs0p2 is not touched (the "apply" after it writes the picture too)
 ```
 
 `PACKS` is an absolute path, for example `/fs/usb0/packs`. Working files and `report.txt` are in `/mnt/hbuser/bootscreen` (hard disk,
-about 10 MB). The report is also copied to `PACKS/report.txt` at the end. Do not send the script's output to a file on the stick: the
+about 30 MB). The report is also copied to `PACKS/report.txt` at the end. Do not send the script's output to a file on the stick: the
 stick may be pulled after the first erase, nothing else is read from it then.
 
 | Exit code | Meaning |
 |---|---|
 | 0 | done |
-| 1 | refused, flash not written |
+| 1 | refused, nothing written, the unit starts normally |
 | 2 | failed, but an old or the original picture is complete and the unit starts normally |
 | 3 | **left in recovery mode**: run `apply` again now. Do not leave the unit like this |
+| 4 | **broken picture and recovery mode is off**: do not switch off, do not restart, run `apply stock yes` now |
+| 5 | refused, nothing written, **not known** how the unit starts: refused before the flash was read, no good originals, the flash is not this unit's, or the picture in it is unknown |
 
-`check` also gives 3 when it finds a unit in recovery mode, and `arm` always ends with 3 when it worked.
+`check` and every refusal also give 3 or 4 when they find the unit in that state. `arm` always ends with 3 when it worked.
 
 ## What it does
 
-1. Copies everything it will need to the hard disk and compares the two copies of each picture and of the FPGA sector there. Checks sizes.
+1. Finds a good set of the unit's own content (`fs0p0`, start of `fs0p2`, `fs0p4`, FPGA sector, original picture): first the one saved on the
+   hard disk by an earlier run, then a fresh copy from the stick. Good = both copies of the picture and of the FPGA sector are equal, the
+   sizes are right, and it matches the flash. The second copy of the FPGA sector is taken from another pack than stock, so one more pack
+   must be on the stick at the first run. Copies the pack to write to the hard disk and compares its two copies.
 2. Compares the flash with the unit's own backup: `/dev/fs0` from 0 to 0x73ffff in one go, and the whole recovery system (`/dev/fs0p4`).
    The picture must be stock or one of the packs on the stick. Otherwise it refuses.
-3. Erases the FPGA sector 0x40000-0x7ffff and compares that it is empty. A start now leads to the recovery system.
-4. Erases and writes 0x680000-0x73ffff, compares. Three tries, then the original picture, three tries.
-5. Only if step 4 compared equal: erases and writes the FPGA sector, compares everything again from 0 to 0x73ffff.
-   If the picture is not equal in this last comparison, the FPGA sector is erased again.
+3. Saves the good set on the hard disk, if it came from the stick, and writes the file `writing` (removed at every good end).
+4. Erases the FPGA sector 0x40000-0x7ffff and compares that it is empty. A start now leads to the recovery system.
+5. Erases and writes 0x680000-0x73ffff, compares. Three tries, then the original picture, three tries.
+6. Only if step 5 compared equal: erases and writes the FPGA sector, compares everything again from 0 to 0x73ffff.
+   If the picture is not equal in this last comparison, the FPGA sector is erased again (exit code 3). If that fails three times, the
+   original picture is written without recovery mode, three tries: exit code 2 or 0, or 4 if this fails too.
 
-The state is always read from the flash, never from a saved file. After a power loss, run the same command again (or `apply stock yes`).
+The saved set is only replaced when it no longer passes the checks of step 1, and only by one that does. A damaged stick, a full disk or a
+missing stick cannot harm it, and `apply stock yes` needs nothing else. After a firmware update it no longer matches the flash; packs from a
+new backup then replace it.
+
+**Broken picture (exit code 4), rule for the next run:** `apply` continues only if everything outside the picture sectors matches, including
+the FPGA sector, *and* `writing` exists. Then the content is this script's own half written picture. Without that file an unknown picture is
+refused. If the recovery system in the flash differs from the backup, recovery mode is not used and the original is written directly.
+
+Apart from that one file, the state is always read from the flash. After a power loss, run the same command again (or `apply stock yes`).
 If the unit was restarted in between, that is in the recovery system: same script, same stick, same paths.
-A partly erased or partly written FPGA sector is recognised (everything else must match) and erased again first.
+A partly erased or partly written FPGA sector is recognised (everything else up to the picture must match, and the recovery system) and
+erased again first.
 
-HUP, INT, TERM and PIPE are ignored, so a lost telnet session does not stop it. A lock in RAM stops a second copy; it is gone after a restart.
+HUP, INT, TERM and PIPE are ignored, so a lost telnet session does not stop it. A lock in RAM stops a second copy; it is gone after a
+restart. If the script was killed, delete the lock file named in the message instead of restarting.
 
 ## Evidence for the tools
 
@@ -72,12 +89,14 @@ driver options of the recovery system were run. The hard disk was replaced by RA
   before anything has changed. Protected picture sectors, with stock in the flash: also 2, after the FPGA sector is written back.
 - That a **partly** written or erased FPGA sector always makes the FPGA load fail: it follows from the load check in the IPL, not tested.
   BMW's own programming has the same window.
-- If the last comparison finds a broken picture *and* the FPGA sector then cannot be erased three times, nothing protects the next start.
-  The report says not to switch off.
+- If the last comparison finds a broken picture, the FPGA sector then cannot be erased three times, and the original picture cannot be written
+  three times either, nothing protects the next start (exit code 4). A power loss during that repair is not protected either.
 - Whether the unit goes to sleep or is reset by the IOC during a long run. Charger on, ignition on.
 
 ## Tests
 
-`car/test_flash.py`, Linux with `mksh`: `cd car && python3 -m unittest -v test_flash` (about 25 minutes). Fake 128 MiB flash, fake `flashit`
+`car/test_flash.py`, Linux with `mksh`: `cd car && python3 -m unittest -v test_flash` (16 minutes with one process
+per test at the same time). Fake 128 MiB flash, fake `flashit`
 with NOR behaviour (writing only clears bits, erase per sector). Power off at every tool call and in the middle of every erase and write,
-errors once and permanent, wrong unit, damaged packs, full disk, stick pulled. After each: never a normal start with a broken picture.
+errors once and permanent, wrong unit, damaged packs, damaged saved originals, full disk, stick pulled. After each: never a normal start with a
+broken picture. The one exception is `test_picture_breaks_at_the_end`: picture bad in the last comparison and no erase works any more = exit code 4.
