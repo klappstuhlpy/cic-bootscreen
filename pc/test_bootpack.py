@@ -9,7 +9,9 @@ import struct
 import sys
 import tempfile
 import unittest
+import zlib
 from pathlib import Path
+from unittest import mock
 
 import lzo
 from PIL import Image
@@ -28,6 +30,16 @@ def png(img):
     f = io.BytesIO()
     img.save(f, "PNG")
     return f.getvalue()
+
+
+def padded(data, size, rnd):
+    """The same PNG made exactly size bytes long with a chunk before IEND, so that nothing follows IEND."""
+    body = b"raNd" + rnd.randbytes(size - len(data) - 12)
+    return data[:-12] + struct.pack(">I", len(body) - 4) + body + struct.pack(">I", zlib.crc32(body)) + data[-12:]
+
+
+def splash_files(rnd):
+    return [(n, padded(png(Image.new("RGB", s, (9, 9, 9))), cap, rnd)) for (n, s), cap in zip(SIZE.items(), (245617, 177297))]
 
 
 def make_boot_image(files, mark):
@@ -62,9 +74,7 @@ def make_boot_image(files, mark):
 
 def make_flash():
     rnd = random.Random(7)
-    small = [Image.new("RGB", s, (9, 9, 9)) for s in SIZE.values()]
-    pics = [(n, (png(i) + rnd.randbytes(cap))[:cap]) for n, i, cap in zip(SIZE, small, (245617, 177297))]
-    app = make_boot_image([("bin/filler", rnd.randbytes(0x410000)), *pics, ("etc/last", b"last" * 999)], 1)
+    app = make_boot_image([("bin/filler", rnd.randbytes(0x410000)), *splash_files(rnd), ("etc/last", b"last" * 999)], 1)
     emergency = make_boot_image([("bin/flashit", rnd.randbytes(5000))], 3)
     flash = bytearray(b"\xff" * b.FLASH_SIZE)
     fpga = b".HDG" + rnd.randbytes(0xB0000)
@@ -87,6 +97,7 @@ class Checks:
             data = new_image.ifs[at:at + size]
             if name in SIZE:
                 self.check_png(data, SIZE[name])
+                self.assertEqual(data[-1], 0)  # marks it as ours, an original ends with IEND
             else:
                 self.assertEqual(data, old_image.ifs[at:at + size], name)
         self.assertLessEqual(new_image.end, old_image.end)
@@ -148,13 +159,64 @@ class Synthetic(Checks, unittest.TestCase):
                 b.check_flash(flash)
         b.check_flash(self.flash)
 
+    def with_app(self, files):
+        app = make_boot_image(files, 1)
+        return self.flash[:b.BOOT] + app.ljust(b.END - b.BOOT, b"\xff") + self.flash[b.END:]
+
     def test_refuses_splash_outside_range(self):
-        pics = [(n, png(Image.new("RGB", s))) for n, s in SIZE.items()]
-        flash = bytearray(self.flash)
-        app = make_boot_image(pics, 1)
-        flash[b.BOOT:b.END] = app.ljust(b.END - b.BOOT, b"\xff")
-        with self.assertRaises(b.Refused):
-            b.patch(bytes(flash), noise((10, 10)))
+        flash = self.with_app(splash_files(random.Random(1)))
+        b.check_flash(flash)
+        with self.assertRaisesRegex(b.Refused, "stay inside"):
+            b.patch(flash, noise((10, 10)))
+
+    def test_refuses_unexpected_splash(self):
+        good = dict(splash_files(random.Random(1)))
+        wide = "etc/splash_wide.png"
+        for name, data in (("not png", b"GIF89a" * 99), ("cut", good[wide][:-12]), ("empty", b""),
+                           ("size", good["etc/splash_narrow.png"]), ("palette", png(Image.new("P", (1280, 480)))),
+                           ("data after IEND", good[wide] + b"\0")):
+            with self.subTest(name), self.assertRaisesRegex(b.Refused, "splash_wide"):
+                b.check_flash(self.with_app(list({**good, wide: data}.items())))
+
+    def test_refuses_image_over_root(self):
+        app = make_boot_image([("bin/filler", random.Random(1).randbytes(0x4C0000)), *splash_files(random.Random(1))], 1)
+        flash = self.flash[:b.BOOT] + app + self.flash[b.BOOT + len(app):]
+        with self.assertRaisesRegex(b.Refused, "root file system"):
+            b.patch(flash, noise((10, 10)))
+
+    def test_exif_rotation(self):
+        pic = Image.new("RGB", (100, 50), "white")
+        pic.getexif()[0x112] = 6  # shown as 50x100
+        i = b.fit_canvas(pic, (800, 480))
+        self.assertEqual((i.getpixel((400, 0)), i.getpixel((200, 240))), ((255, 255, 255), (0, 0, 0)))
+
+    def test_already_flashed_dump(self):
+        with tempfile.TemporaryDirectory() as t:
+            t = Path(t)
+            image, out = t / "FS0.IMG", t / "packs"
+            image.write_bytes(self.flash)
+            self.run_main(image, out)
+            patched = b.patch(self.flash, Image.new("RGB", (9, 9), "red"))
+            image.write_bytes(self.flash[:b.START] + patched + self.flash[b.END:])
+            for folder in (out, t / "fresh"):
+                with self.assertRaisesRegex(SystemExit, "after"):
+                    self.run_main(image, folder)
+            self.assertFalse((t / "fresh").exists())
+            # even a dump whose splash looks original must not replace the saved original
+            other = self.with_app([("bin/filler", random.Random(2).randbytes(0x410000)), *splash_files(random.Random(2))])
+            image.write_bytes(self.flash[:b.START] + other[b.START:b.END] + self.flash[b.END:])
+            with mock.patch.object(b, "check_flash"), self.assertRaisesRegex(SystemExit, "another unit"):
+                self.run_main(image, out)
+            self.assertEqual((out / "stock" / "original.bin").read_bytes(), self.flash[b.START:b.END])
+
+    def test_write_error_leaves_no_manifest(self):
+        real = Path.read_bytes
+        with tempfile.TemporaryDirectory() as t:
+            t = Path(t)
+            damaged = lambda p: real(p)[:-1] + b"?" if p.name == "patched.chk" else real(p)
+            with mock.patch.object(Path, "read_bytes", damaged), self.assertRaisesRegex(b.Refused, "patched.chk"):
+                b.write_pack(t / "x", self.flash, self.flash[b.START:b.END])
+            self.assertFalse((t / "x" / "manifest.txt").exists())
 
     def run_main(self, *args):
         with contextlib.redirect_stdout(io.StringIO()):
@@ -178,14 +240,18 @@ class Synthetic(Checks, unittest.TestCase):
                 self.assertEqual(list(m), ["format", "name", "original_sha256", "patched_sha256", "fpga_sha256"])
                 self.assertEqual((m["format"], m["name"]), ("1", name))
                 f = {k: (out / name / f"{k}.bin").read_bytes() for k in ("original", "patched", "fpga")}
+                self.assertEqual((out / name / "patched.chk").read_bytes(), f["patched"])
                 for k, data in f.items():
                     self.assertEqual(hashlib.sha256(data).hexdigest(), m[k + "_sha256"])
                 self.assertEqual(f["original"], self.flash[0x680000:0x740000])
                 self.assertEqual(f["fpga"], self.flash[0x40000:0x80000])
                 self.assertEqual(f["patched"] == f["original"], name == "stock")
                 self.check_patched(self.flash, f["patched"]) if name != "stock" else None
+            self.assertEqual((out / "unit/fs0p0-head.bin").read_bytes() + (out / "stock/fpga.bin").read_bytes()
+                             + (out / "unit/fs0p0-tail.bin").read_bytes(), self.flash[:0x1C0000])
             u = {p.name: p.read_bytes() for p in (out / "unit").iterdir()}
-            self.assertEqual(u, {"fs0p0.bin": self.flash[:0x1C0000], "fs0p2-head.bin": self.flash[0x280000:0x680000],
+            self.assertEqual(u, {"fs0p0-head.bin": self.flash[:0x40000], "fs0p0-tail.bin": self.flash[0x80000:0x1C0000],
+                                 "fs0p2-head.bin": self.flash[0x280000:0x680000],
                                  "fs0p4.bin": self.flash[0x6D80000:0x72C0000]})
             # packs of two units must not mix in one folder
             (t / "FS0.IMG").write_bytes(self.corrupt(0x10, b"\1"))

@@ -13,6 +13,7 @@ Pack layout: docs/pack-format.md. Image layout and checksums: docs/research-flas
 import argparse
 import hashlib
 import io
+import os
 import re
 import struct
 from pathlib import Path
@@ -27,7 +28,8 @@ BOOT, ROOT, EMERGENCY = 0x280000, 0x740000, 0x6DC0000
 START, END = 0x680000, 0x740000  # the only flash range a pack may change
 SPLASH = {"etc/splash_wide.png": (1280, 480), "etc/splash_narrow.png": (800, 480)}
 # What the flasher compares but never writes, cut at partition starts so that plain cat/cmp can do it.
-UNIT = {"fs0p0.bin": (0, 0x1C0000), "fs0p2-head.bin": (BOOT, START), "fs0p4.bin": (0x6D80000, 0x72C0000)}
+UNIT = {"fs0p0-head.bin": (0, FPGA), "fs0p0-tail.bin": (FPGA + SECTOR, 0x1C0000),
+        "fs0p2-head.bin": (BOOT, START), "fs0p4.bin": (0x6D80000, 0x72C0000)}
 # NBT picture number, or number_variant where the 800x480 one shows something else
 NBT = {"00_001": "bmw-connecteddrive", "00": "bmw-dark", "01": "bmw-m", "02": "alpina", "03_001": "bmw-i",
        "03": "blue-glow", "04": "mini-green", "05": "black", "06": "horizon", "07": "mini-jcw", "08": "mini",
@@ -96,6 +98,19 @@ def files(ifs):
     return found
 
 
+def check_splash(name, data):
+    """The original must be the PNG we know. Data after IEND is how a picture of this tool looks."""
+    p = 33
+    if data[:29] != b"\x89PNG\r\n\x1a\n\0\0\0\rIHDR" + struct.pack(">II5B", *SPLASH[name], 8, 2, 0, 0, 0):
+        raise Refused(f"{name} is not the expected 8-bit RGB PNG")
+    while data[p + 4:p + 8] != b"IEND":
+        if p + 12 > len(data):
+            raise Refused(f"{name} is damaged")
+        p += 12 + int.from_bytes(data[p:p + 4], "big")
+    if p + 12 != len(data):
+        raise Refused(f"{name} has data after its end: this unit was already changed, use the backup from before that")
+
+
 def check_flash(flash):
     """Refuse a backup that is not a healthy CIC HIGH flash, recovery system included."""
     if len(flash) != FLASH_SIZE:
@@ -104,13 +119,18 @@ def check_flash(flash):
         raise Refused("the FPGA image and its recovery copy are not valid and equal")
     if flash[ROOT:ROOT + 7] != b"imagefs":
         raise Refused(f"no root file system at {ROOT:#x}")
-    if unpack(flash, BOOT).mark != 1 or unpack(flash, EMERGENCY).mark != 3:
+    boot = unpack(flash, BOOT)
+    if boot.mark != 1 or unpack(flash, EMERGENCY).mark != 3:
         raise Refused("the normal or the emergency boot image has the wrong mark")
+    where = files(boot.ifs)
+    for name in SPLASH:
+        at, size = where.get(name, (0, 0))
+        check_splash(name, boot.ifs[at:at + size])
 
 
 def fit_canvas(picture, size):
     """Scale to fit and centre on black. A new image, so no metadata gets into the PNG."""
-    picture = picture.convert("RGBA")
+    picture = ImageOps.exif_transpose(picture).convert("RGBA")
     picture = ImageOps.contain(picture, size, Image.Resampling.LANCZOS)
     canvas = Image.new("RGBA", size, "black")
     canvas.alpha_composite(picture, ((size[0] - picture.width) // 2, (size[1] - picture.height) // 2))
@@ -149,13 +169,16 @@ def pack_stream(old, ifs):
 def patch(flash, picture):
     """The new content of START..END with this picture as wide and narrow splash."""
     old = unpack(flash, BOOT)
+    if BOOT + old.stored > ROOT:
+        raise Refused("the boot image runs into the root file system")
     where = files(old.ifs)
     if not SPLASH.keys() <= where.keys():
         raise Refused("no splash pictures in the boot image")
     room = old.end - old.startup
     canvases = {name: fit_canvas(picture, size) for name, size in SPLASH.items()}
     # Packed picture data grows a little in LZO, so a full-size PNG can be some bytes too long.
-    for margin in range(0, 0x10000, 1024):
+    # At least one zero follows the PNG, so check_splash() always recognises a dump with our picture.
+    for margin in range(1, 0x10000, 1024):
         ifs = bytearray(old.ifs)
         for name, canvas in canvases.items():
             at, size = where[name]
@@ -171,7 +194,7 @@ def patch(flash, picture):
     new[old.startup:old.stored] = body + checksum(body)
 
     # Check the result as if it came from a unit.
-    if new[:START - BOOT] != flash[BOOT:START]:
+    if len(new) != ROOT - BOOT or new[:START - BOOT] != flash[BOOT:START]:
         raise Refused(f"the change does not stay inside {START:#x}..{END - 1:#x}")
     if unpack(bytes(new), 0).ifs != ifs:
         raise Refused("internal error: the new image does not unpack to the expected data")
@@ -189,15 +212,25 @@ def pack_name(path, size):
     return name
 
 
+def write(path, data):
+    with open(path, "wb") as f:
+        f.write(data)
+        f.flush()
+        os.fsync(f.fileno())
+    if path.read_bytes() != data:
+        raise Refused(f"{path} reads back different from what was written")
+
+
 def write_pack(folder, flash, patched):
     folder.mkdir(parents=True, exist_ok=True)
     manifest = folder / "manifest.txt"
     manifest.unlink(missing_ok=True)  # written last: a pack without it is incomplete
     text = f"format=1\nname={folder.name}\n"
     for part, data in (("original", flash[START:END]), ("patched", patched), ("fpga", flash[FPGA:FPGA + SECTOR])):
-        (folder / f"{part}.bin").write_bytes(data)
+        write(folder / f"{part}.bin", data)
         text += f"{part}_sha256={hashlib.sha256(data).hexdigest()}\n"
-    manifest.write_bytes(text.encode())
+    write(folder / "patched.chk", patched)  # the unit has no hash tool: it compares the two copies
+    write(manifest, text.encode())
 
 
 def build(backup, out, sources):
@@ -216,11 +249,12 @@ def build(backup, out, sources):
             pictures[name] = path
     unit = out / "unit"
     parts = {unit / name: flash[a:b] for name, (a, b) in UNIT.items()}
-    if any(p.exists() and p.read_bytes() != data for p, data in parts.items()):
+    saved = {**parts, out / "stock" / "original.bin": flash[START:END]}
+    if any(p.exists() and p.read_bytes() != data for p, data in saved.items()):
         raise Refused(f"{out} holds packs of another unit or backup, use an empty folder")
     unit.mkdir(parents=True, exist_ok=True)
     for path, data in parts.items():
-        path.write_bytes(data)
+        write(path, data)
     write_pack(out / "stock", flash, flash[START:END])
     print("stock")
     for name, path in pictures.items():

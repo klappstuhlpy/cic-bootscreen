@@ -4,7 +4,8 @@ Replaces the boot picture of a BMW CIC HIGH head unit. Work in progress. **Untes
 
 ## Build packs on the PC
 
-You need Python 3 (tested with 3.12 and 3.13) and the flash backup (`FS0.IMG`) of your own unit.
+You need Python 3 (tested with 3.12 and 3.13) and the flash backup (`FS0.IMG`) of your own unit,
+made before its boot picture was ever changed.
 
 ```
 python -m pip install -r pc/requirements.txt     # Pillow (pictures), python-lzo (LZO1X-999, GPL-2.0)
