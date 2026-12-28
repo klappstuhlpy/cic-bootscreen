@@ -9,7 +9,7 @@ ksh flash.sh PACKS arm yes          recovery test: erase the FPGA sector only, f
 ```
 
 `PACKS` is an absolute path, for example `/fs/usb0/packs`. Working files and `report.txt` are in `/mnt/hbuser/bootscreen` (hard disk,
-about 30 MB). The report is also copied to `PACKS/report.txt` at the end. Do not send the script's output to a file on the stick: the
+about 40 MB). The report is also copied to `PACKS/report.txt` at the end. Do not send the script's output to a file on the stick: the
 stick may be pulled after the first erase, nothing else is read from it then.
 
 | Exit code | Meaning |
@@ -30,26 +30,34 @@ stick may be pulled after the first erase, nothing else is read from it then.
    sizes are right, and it matches the flash. The second copy of the FPGA sector is taken from another pack than stock, so one more pack
    must be on the stick at the first run. Copies the pack to write to the hard disk and compares its two copies.
 2. Compares the flash with the unit's own backup: `/dev/fs0` from 0 to 0x73ffff in one go, and the whole recovery system (`/dev/fs0p4`).
-   The picture must be stock or one of the packs on the stick. Otherwise it refuses.
-3. Saves the good set on the hard disk, if it came from the stick, and writes the file `writing` (removed at every good end).
+   The picture must be stock, one of the packs on the stick, or one that this script wrote (copies on the hard disk). Otherwise it refuses.
+3. Saves the good set on the hard disk, if it came from the stick, and copies of the picture in the flash (`last.bin`) and of the
+   one to write (`next.*` and `next2.*`, two pairs).
 4. Erases the FPGA sector 0x40000-0x7ffff and compares that it is empty. A start now leads to the recovery system.
-5. Erases and writes 0x680000-0x73ffff, compares. Three tries, then the original picture, three tries.
+5. Makes the file `writing` (removed at every good end, and when a later run finds a complete picture and a good FPGA sector).
+   Erases and writes 0x680000-0x73ffff, compares. Three tries, then the original picture, three tries.
 6. Only if step 5 compared equal: erases and writes the FPGA sector, compares everything again from 0 to 0x73ffff.
    If the picture is not equal in this last comparison, the FPGA sector is erased again (exit code 3). If that fails three times, the
-   original picture is written without recovery mode, three tries: exit code 2 or 0, or 4 if this fails too.
+   original picture is written without recovery mode, three tries: exit code 2 or 0, or 4 if this fails too. That is only done by `apply`
+   and only if the picture is surely half written, see below. `arm` never writes the picture.
 
 The saved set is only replaced when it no longer passes the checks of step 1, and only by one that does. A damaged stick, a full disk or a
-missing stick cannot harm it, and `apply stock yes` needs nothing else. After a firmware update it no longer matches the flash; packs from a
-new backup then replace it.
+missing stick cannot harm it. After the first `apply`, `apply stock yes` works without the stick (give any path as PACKS), also with
+a pack in the flash that this script wrote. After a firmware update the saved set no longer matches the flash; packs from a new backup then
+replace it.
 
-**Broken picture (exit code 4), rule for the next run:** `apply` continues only if everything outside the picture sectors matches, including
-the FPGA sector, *and* `writing` exists. Then the content is this script's own half written picture. Without that file an unknown picture is
-refused. If the recovery system in the flash differs from the backup, recovery mode is not used and the original is written directly.
+**Broken picture (exit code 4).** The picture in the flash counts as half written only if everything outside the picture sectors matches,
+including the FPGA sector, *and* `writing` exists, *and* a pair of equal copies of the picture written last is there, *and* the flash is neither that
+picture nor the original. Then `apply` continues. In every other case an unknown picture is refused (exit code 5) and never overwritten.
 
-Apart from that one file, the state is always read from the flash. After a power loss, run the same command again (or `apply stock yes`).
+**Other recovery system in the flash than in the backup.** Normal state: refused. Recovery mode: `apply` goes on with a warning. Broken picture:
+recovery mode is not used, the original is written directly. FPGA sector partly written: the picture is not written. If it is a complete known
+one, only the FPGA sector is written back (exit code 2, or 0 if it was the wanted one); otherwise put all packs on the stick.
+
+Apart from `writing`, the state is always read from the flash. After a power loss, run the same command again (or `apply stock yes`).
 If the unit was restarted in between, that is in the recovery system: same script, same stick, same paths.
-A partly erased or partly written FPGA sector is recognised (everything else up to the picture must match, and the recovery system) and
-erased again first.
+A partly erased or partly written FPGA sector is recognised (everything else up to the picture must match) and erased again
+first.
 
 HUP, INT, TERM and PIPE are ignored, so a lost telnet session does not stop it. A lock in RAM stops a second copy; it is gone after a
 restart. If the script was killed, delete the lock file named in the message instead of restarting.
@@ -71,6 +79,7 @@ and the car's `devf-generic` with the car's options, on an emulated CFI NOR chip
 | `flashit -x` **skips** this comparison (research-flash.md guessed the opposite) | binary |
 | `flashit` ends with 1 on every error, 0 otherwise. The script does not rely on it | binary |
 | `cmp`: `- FILE differ: char N, line L` with N from 1 and exit 1; different length `cmp: EOF on NAME`, exit 1 (2 if `-l` had printed differences) | binary, emulator |
+| `mv` is not used: if it cannot rename, it starts `/bin/rm`, but on this unit `rm` is in `/usr/bin` | emulator |
 | `cmp` treats a read error like the end of the file. So "EOF on" is never taken as "equal": a byte that must differ stands behind the data and its position is checked | binary |
 | `/dev/fs0` can be erased and written while its file systems are mounted, also with the driver options of the normal system (`-R`) | emulator |
 | Before each erase the driver asks the chip if the sector is write protected (command 0xC0); if so, `flashit` fails with "Read-only file system" and nothing is changed | emulator, seen on the bus |
@@ -95,8 +104,9 @@ driver options of the recovery system were run. The hard disk was replaced by RA
 
 ## Tests
 
-`car/test_flash.py`, Linux with `mksh`: `cd car && python3 -m unittest -v test_flash` (16 minutes with one process
+`car/test_flash.py`, Linux with `mksh`: `cd car && python3 -m unittest -v test_flash` (20 minutes with one process
 per test at the same time). Fake 128 MiB flash, fake `flashit`
 with NOR behaviour (writing only clears bits, erase per sector). Power off at every tool call and in the middle of every erase and write,
-errors once and permanent, wrong unit, damaged packs, damaged saved originals, full disk, stick pulled. After each: never a normal start with a
-broken picture. The one exception is `test_picture_breaks_at_the_end`: picture bad in the last comparison and no erase works any more = exit code 4.
+errors once and permanent, wrong unit, damaged packs, damaged saved files, complete picture without its pack, full disk, stick pulled. After each: never a normal start with a
+broken picture. The one
+exception is a picture that is bad in the last comparison when no erase works any more = exit code 4.

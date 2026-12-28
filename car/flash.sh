@@ -75,15 +75,27 @@ at() {
 }
 in_fpga() { [ "$1" -ge $FPGA1 ] && [ "$1" -le $FPGA2 ]; }
 
+# rest_equal POSITION < CONTENT: is there no difference outside the FPGA sector before POSITION? The content must have a wrong byte at
+# POSITION: that difference must be seen, otherwise the comparison has ended too early.
+rest_equal() {
+    cmp -l - "$DEV" 2>/dev/null | {
+        while read p rest; do in_fpga "$p" || break; done
+        [ "$p" = $1 ]
+    }
+}
 # Neither the FPGA data nor empty (power lost while erasing or writing it): is everything else up to the picture this unit?
-# A letter stands against the first byte of the picture. That difference must be seen, otherwise the comparison has ended too early. The
-# byte in the flash cannot be both letters.
+# The wrong byte is a letter: the byte in the flash cannot be both.
 only_fpga_differs() {
     for x in x y; do
-        { cat "${O}p0-head" "${O}blank" "${O}p0-tail" "${DEV}p1" "${O}p2-head"; print -n $x; } 2>/dev/null | cmp -l - "$DEV" 2>/dev/null | {
-            while read p rest; do in_fpga "$p" || break; done
-            [ "$p" = $SPLASH1 ]
-        } && return 0
+        { cat "${O}p0-head" "${O}blank" "${O}p0-tail" "${DEV}p1" "${O}p2-head"; print -n $x; } 2>/dev/null | rest_equal $SPLASH1 && return 0
+    done
+    return 1
+}
+# in_flash FILE: are the picture sectors equal to it? The FPGA sector must be good, or STATE partial: then it is left out.
+in_flash() {
+    if [ $STATE != partial ]; then at "$1" "${O}fpga.bin"; [ $POS = $END ]; return; fi
+    for try in 1 2; do
+        cat "${O}p0-head" "${O}blank" "${O}p0-tail" "${DEV}p1" "${O}p2-head" "$1" "${O}blank" 2>/dev/null | rest_equal $END && return 0
     done
     return 1
 }
@@ -143,8 +155,25 @@ disarm() {
     return 1
 }
 
-# FPGA sector good, picture broken, and no way to switch recovery mode on: writing the picture without it cannot make this worse.
+# FPGA sector good: are the picture sectors surely an unfinished write of this script? Only if it has begun to write them (they are
+# written back to normal start only when they equal next or stock), a pair of copies of next is good, and the flash is neither next nor stock.
+half_written() {
+    [ -n "$WRITING" ] || [ -f "$W/writing" ] || return 1
+    pairs=0
+    for f in "$W/next" "$W/next2" "${O}stock"; do
+        same "$f.bin" "$f.chk" && picture_length "$f.bin" || continue
+        pairs=$((pairs + 1))
+        at "$f.chk" "${O}fpga.chk"
+        [ $POS -ge $SPLASH1 ] && [ $POS -lt $END ] || return 1
+    done
+    [ $pairs -ge 2 ]                            # stock is always good here
+}
+
+# FPGA sector good, picture broken, and no way to switch recovery mode on: writing the picture without it. This is the only place that
+# does so, and only if the picture is surely incomplete: a complete one must never be put at risk.
 repair() {
+    [ $CMD = apply ] || broken "FAILED: recovery mode cannot be switched on"
+    half_written || broken "FAILED: recovery mode cannot be switched on, and the picture is not surely a half written one: not touched"
     say "Recovery mode cannot be switched on. Writing the original picture without it."
     splash "${O}stock.bin" "${O}stock.chk" "${O}fpga.chk" && original_back
     broken "FAILED: the original picture could not be written"
@@ -248,20 +277,42 @@ new_picture() {
 # ACTIVE = name of the pack in the flash, CUR = its picture sectors
 find_active() {
     ACTIVE=stock CUR=${O}stock.chk
-    at "$CUR" "${O}fpga.bin"
-    [ $POS = $END ] && return 0
+    in_flash "$CUR" && return 0
     CUR=$W/cur
     for d in "$NAME" "$P"/*; do                 # ponytail: reads 7 MB of flash per pack; remember the last name if that is too slow
         d=${d##*/}
         [ "$d" != unit ] && [ "$d" != stock ] && pack_ok "$d" && cp "$P/$d/patched.bin" "$CUR" || continue
-        at "$CUR" "${O}fpga.bin"
-        if [ $POS = $END ]; then ACTIVE=$d; return 0; fi
+        if in_flash "$CUR"; then ACTIVE=$d; return 0; fi
+    done
+    ACTIVE="written by an earlier run, its pack is not on the stick or damaged"
+    for CUR in "$W/next.bin" "$W/next2.bin" "$W/last.bin"; do
+        [ -f "$CUR" ] && in_flash "$CUR" && return 0
     done
     return 1
 }
 
+# Copies of the pictures for find_active, made after the last refusal and before the first erase: last = in the flash now, next = to be
+# written. At every moment one of the files is a good copy of a complete picture in the flash.
+keep_pictures() {
+    if [ $STATE = intact ] && [ "$ACTIVE" != stock ]; then
+        same "$CUR" "$W/last.bin" || { cp "$CUR" "$W/last.bin" && same "$CUR" "$W/last.bin"; } || refuse "cannot write to $W (disk full?)"
+        CUR=$W/last.bin                         # it may have been next.bin, which now changes
+    fi
+    [ $CMD = apply ] || return
+    # two pairs, one after the other: if the disk is full, one of them stays good, old or new
+    for f in next2 next; do
+        cp "$NEW.bin" "$W/$f.bin" && cp "$NEW.chk" "$W/$f.chk" && same "$W/$f.bin" "$NEW.chk" && same "$W/$f.chk" "$NEW.bin" || {
+            f=
+            break
+        }
+    done
+    [ -n "$f" ] && return
+    # stock is always known from saved-, so a full disk must not stop the way back to it
+    [ "$NAME" = stock ] || refuse "cannot write to $W (disk full?)"
+}
+
 main() {
-    P=$1 CMD=$2 NAME=stock STATE=
+    P=$1 CMD=$2 NAME=stock STATE= WRITING=
     case $CMD in
         check) OK=yes ;;
         arm) OK=$3 ;;
@@ -287,9 +338,9 @@ main() {
 
     if [ $STATE = intact ]; then
         if find_active; then
+            rm -f "$W/writing"                  # a complete picture: that run was finished except for this
             say "Picture: $ACTIVE"
-        elif [ -f "$W/writing" ]; then
-            # Everything else is this unit, and this script was writing these sectors and has not finished: its own half written picture.
+        elif half_written; then
             STATE=broken
             say "Picture: BROKEN, left by a run that did not finish"
         else
@@ -299,7 +350,7 @@ main() {
     fi
     if [ $RECOVERY != ok ]; then
         case $STATE in
-            intact|partial) refuse "the recovery system in the flash differs from the backup" ;;
+            intact) refuse "the recovery system in the flash differs from the backup" ;;
             *) say "WARNING: the recovery system in the flash differs from the backup" ;;
         esac
     fi
@@ -315,13 +366,24 @@ main() {
         new_picture
         if [ $STATE = intact ]; then
             at "$NEW.chk" "${O}fpga.chk"
-            if [ $POS = $END ]; then rm -f "$W/writing"; say "OK: $NAME is already in the flash."; exit 0; fi
+            if [ $POS = $END ]; then say "OK: $NAME is already in the flash."; exit 0; fi
         fi
     fi
 
     save
-    # from here until a good end: a picture that is not known is a half written one
-    : > "$W/writing" || refuse "cannot write to $W"
+    if [ $STATE = partial ] && [ $RECOVERY != ok ]; then
+        # Do not write the picture: a power loss would start a recovery system that is not known. If the picture is complete, only the FPGA
+        # sector is missing.
+        find_active || left "REFUSED: the recovery system differs from the backup and the picture is unknown (nothing was written).
+Put the stick with all packs in, also the one that was in the flash."
+        say "Picture: $ACTIVE. It is complete. Writing only the FPGA sector back."
+        disarm "$CUR" || left "FAILED: the FPGA sector could not be written back"
+        rm -f "$W/writing"
+        same "$CUR" "$NEW.chk" && { say "OK: $NAME is in the flash, recovery mode is off."; exit 0; }
+        say "FAILED: $NAME was not written. The picture from before is still there. The unit starts normally."
+        exit 2
+    fi
+    keep_pictures
     sync 2>/dev/null
 
     if [ $STATE != armed ]; then
@@ -348,6 +410,10 @@ main() {
     say "Recovery mode is on: a restart now starts the recovery system."
     [ $CMD = arm ] && left "Recovery test: only the FPGA sector was erased."
 
+    # From here until a good end the picture sectors may be half written. If the file cannot be made, only a later run lacks this knowledge.
+    WRITING=yes
+    : > "$W/writing"
+    sync 2>/dev/null
     # Also if the picture sectors look right already: a write that was cut off can look complete.
     say "Writing the picture."
     if ! splash "$NEW.bin" "$NEW.chk" "${O}blank"; then

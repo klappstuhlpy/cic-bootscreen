@@ -355,11 +355,11 @@ class Flash(unittest.TestCase):
         self.refused('apply', 'one', 'yes', text='unknown')
 
     def test_no_space(self):
-        for n in [*range(1, 8), *range(9, 31)]:                 # 17 originals from the stick, 4 of the pack, 9 saved
+        for n in [*range(1, 8), *range(9, 35)]:                 # 17 originals from the stick, 4 of the pack, 9 saved, 4 next
             with self.subTest(n):
                 self.reset()
                 self.refused('apply', 'one', 'yes', fault='cp:%d:full' % n, rc=1 if n > 17 else 5)
-        for n in (8, 31):                                       # second copy of the FPGA sector: another pack is tried. 31: the report
+        for n in (8, 35):                                       # second copy of the FPGA sector: another pack is tried. 35: the report
             self.reset()
             self.assertEqual(self.run_sh('apply', 'one', 'yes', fault='cp:%d:full' % n), 0, self.out)
 
@@ -458,6 +458,94 @@ class Flash(unittest.TestCase):
         self.poke(0x690000, b'something else')                  # nothing unfinished any more: not our half written picture
         self.refused('apply', 'one', 'yes', text='unknown')
 
+    def test_partial_other_recovery_system(self):
+        """armed, the recovery system differs, power off while the FPGA sector is written: there must be a way to finish"""
+        for damaged in (False, True):
+            with self.subTest(damaged=damaged):
+                self.reset('one')
+                self.run_sh('arm', 'yes')
+                with open(self.dev + 'p4', 'r+b') as f:
+                    f.write(b'xx')
+                self.run_sh('apply', 'stock', 'yes', fault='write:8:half')
+                self.kill_lock()
+                if damaged:                                     # must not be combined with a good FPGA sector
+                    self.poke(0x6a0000, b'something else')
+                    self.refused('apply', 'stock', 'yes', text='all packs', rc=3)
+                else:
+                    self.assertEqual(self.run_sh('apply', 'stock', 'yes'), 0, self.out)
+                    self.assertTrue(self.flash()[:0x740000] == bytes(self.img[:0x740000]))
+
+    def test_healthy_picture_is_not_broken(self):
+        """the last comparison is cut off: the picture is complete. Its pack is gone or damaged, and nothing can be written"""
+        self.assertEqual(self.run_sh('apply', 'one', 'yes'), 0, self.out)
+        last_cmp = 'cmp:%d:off' % self.calls['cmp']
+        for damage in ('gone', 'damaged', 'no stick'):
+            for args in (['check'], ['arm', 'yes'], ['apply', 'stock', 'yes'], ['apply', 'two', 'yes']):
+                with self.subTest(damage=damage, args=args):
+                    self.reset()
+                    self.run_sh('apply', 'one', 'yes', fault=last_cmp)
+                    self.kill_lock()
+                    self.assertTrue(os.path.exists(self.dir + '/hdd/writing'))
+                    self.assertEqual(self.starts(), 'one')
+                    if damage == 'gone':
+                        shutil.rmtree(self.packs + '/one')
+                    elif damage == 'damaged':
+                        self.flip_file(self.packs + '/one/patched.bin')
+                    else:
+                        shutil.rmtree(self.packs)
+                    rc = self.run_sh(*args, fault='erase:1-9999:error,write:1-9999:error')
+                    self.assertEqual(rc, 0 if args == ['check'] else 1 if damage == 'no stick' and 'two' in args else 2, self.out)
+                    self.assertEqual(self.starts(), 'one')
+                    self.assertFalse(os.path.exists(self.dir + '/hdd/writing'))
+                    self.assertEqual(self.run_sh('apply', 'stock', 'yes'), 0, self.out)
+                    self.assertTrue(self.flash() == bytes(self.img))
+                    shutil.rmtree(self.packs, ignore_errors=True)
+                    shutil.copytree(self.packs0, self.packs)
+
+    def test_old_picture_without_its_pack(self):
+        """power off before the first erase of the next run: the picture in the flash is still known"""
+        self.run_sh('apply', 'one', 'yes')
+        shutil.rmtree(self.packs + '/one')
+        self.run_sh('apply', 'two', 'yes', fault='erase:1:off')
+        self.kill_lock()
+        self.assertEqual(self.starts(), 'one')
+        self.assertEqual(self.run_sh('check'), 0, self.out)
+        self.assertEqual(self.run_sh('apply', 'two', 'yes'), 0, self.out)
+
+    def broken_picture(self):
+        self.reset()
+        self.assertEqual(self.run_sh('apply', 'one', 'yes', fault='write:7:flip,erase:6-9999:error'), 4, self.out)
+
+    def test_not_surely_broken(self):
+        """the copies of the picture written last are damaged: nobody knows if the one in the flash is complete"""
+        self.broken_picture()
+        self.flip_file(self.dir + '/hdd/next.chk')
+        self.refused('check', text='BROKEN', rc=4)              # there is a second pair
+        self.flip_file(self.dir + '/hdd/next2.bin')
+        self.refused('apply', 'stock', 'yes', text='unknown')
+
+    def test_arm_never_writes_the_picture(self):
+        self.broken_picture()
+        self.assertEqual(self.run_sh('arm', 'yes', fault='erase:1-3:error'), 4, self.out)
+        self.assertEqual(self.calls['erase'], 3)
+        self.assertNotIn('write', self.calls)
+        self.assertEqual(self.run_sh('arm', 'yes'), 3, self.out)
+        self.assertEqual(self.starts(), 'recovery')
+        self.broken_picture()
+        with open(self.dev + 'p4', 'r+b') as f:
+            f.write(b'xx')
+        self.refused('arm', 'yes', text='BROKEN', rc=4)
+        self.assertEqual(self.run_sh('apply', 'one', 'yes'), 2, self.out)       # that recovery system is not started
+        self.assertEqual(self.starts(), 'stock')
+
+    def test_full_disk_with_broken_picture(self):
+        self.broken_picture()
+        for n in range(8, 12):
+            self.refused('apply', 'one', 'yes', fault='cp:%d:full' % n, text='disk full', rc=4)
+        self.refused('check', text='BROKEN', rc=4)
+        self.assertEqual(self.run_sh('apply', 'stock', 'yes'), 0, self.out)
+        self.assertTrue(self.flash() == bytes(self.img))
+
     def flip_file(self, path):
         with open(path, 'r+b') as f:
             f.seek(9999)
@@ -525,8 +613,12 @@ class Flash(unittest.TestCase):
         self.kill_lock()
         with open(self.dev + 'p4', 'r+b') as f:
             f.write(b'xx')
-        self.refused('apply', 'one', 'yes', text='recovery system', rc=3)
+        self.refused('check', text='recovery system', rc=3)
+        self.assertEqual(self.run_sh('apply', 'one', 'yes'), 2, self.out)       # the picture is not touched, only the FPGA sector
+        self.assertEqual(self.starts(), 'stock')
         put(self.dev + 'p4', self.img[0x6d80000:0x72c0000])
+        self.run_sh('apply', 'one', 'yes', fault='erase:1:half')
+        self.kill_lock()
         self.poke(0x100000, bytes([self.img[0x100000] ^ 1]))    # not this unit, but the comparison ends before it
         self.refused('apply', 'one', 'yes', fault='cmpdev:1-99:eof', text='not the one')
 

@@ -44,6 +44,8 @@ fpga_sha256=<64 hex digits>
   This proves the copy that is written back later, and the recovery copy at 0x100000.
 - **Check `patched.bin` before erasing anything:** copy `patched.bin` and `patched.chk` to the hard disk, compare the two copies there,
   and write from the hard disk. If they differ, the stick or the copy is damaged: refuse.
+- **At least one pack besides `stock` must be on the stick at the first run.** The flasher takes the second copy of `fpga.bin` from it: the
+  one in `stock/` has no other copy to compare with. Later runs use the originals saved on the hard disk.
 - For a restore, `stock/` is a pack like any other. Its `original.bin`, `patched.bin` and `patched.chk` are all equal.
 - `fs0p4.bin` covers its partition, so a plain `cmp` works. The start of fs0p4 is computed from the partition
   sizes, not read from the unit.
