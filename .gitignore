@@ -1,0 +1,9 @@
+# BMW data and anything built from it: never commit
+*.img
+*.IMG
+*.bin
+/packs/
+/out/
+/private/
+.superpowers/
+__pycache__/
