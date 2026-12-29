@@ -1,0 +1,19 @@
+Required Notice: Copyright (c) 2026 klappstuhlpy (https://github.com/klappstuhlpy)
+
+cic-bootscreen is distributed under the PolyForm Noncommercial License 1.0.0
+(file LICENSE, https://polyformproject.org/licenses/noncommercial/1.0.0).
+
+CIC Plugin Framework (CFW), https://github.com/josemalm32/cic-plugin-framework
+  The app is built with the headers of CFW and runs in it. pc/build_stick.py puts
+  CFW's own release on the USB stick, with its license and notice. CFW itself is
+  not in this repository. License: PolyForm Noncommercial License 1.0.0.
+
+Required Notice: Copyright (c) 2026 josemalm32 (https://github.com/josemalm32)
+
+python-lzo (GPL-2.0) is used by pc/bootpack.py. It is installed separately with
+pip and is not bundled. The same is true for Pillow, which has its own license.
+
+BMW, MINI, ALPINA and the pictures and logos shown belong to their owners. This
+project is not affiliated with BMW. The repository contains no BMW data except
+the screenshots in docs/images. Packs, sticks and flash backups that you make
+contain BMW data from your own unit: do not share them.
