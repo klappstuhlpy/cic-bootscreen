@@ -124,9 +124,6 @@ This project uses or builds on the work of others. None of them has reviewed or 
 - jmalm ([josemalm32](https://github.com/josemalm32)) and scrypt_tokens: instmenu, the install menu of the CarPlay stick. The menu here is built
   from it. Also josemalm32's [AAPlugin](https://github.com/josemalm32/bmw-cic-androidauto): the screen code in instmenu, the encoding of the start
   script and the way to restart the unit.
-- [dxdragos1](https://github.com/dxdragos1): [nbt-evo-chimes-cic](https://github.com/dxdragos1/nbt-evo-chimes-cic), a stick that works without a
-  framework. It gave the idea for this one.
-- [isaacrivas10](https://github.com/isaacrivas10): [bmw-cic-emulator](https://github.com/isaacrivas10/bmw-cic-emulator), used for all emulator tests.
 - [python-lzo](https://pypi.org/project/python-lzo/) (GPL-2.0): unpacks and packs the boot image, only on the PC.
 - rhodesman on SpoolStreet, for the warning in the thread [A word of caution....](https://spoolstreet.com/threads/a-word-of-caution.2083/).
 
