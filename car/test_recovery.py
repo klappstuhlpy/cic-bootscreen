@@ -133,13 +133,17 @@ class Recovery(t.Flash):
         with open(t.HERE + '/stick/stick.sh') as f:
             script = f.read()
         q = shlex.quote
+        # how the script knows the recovery system, whichever it uses
+        marker = next(m for m in ('/usr/bin/boot_BL.sh', '/usr/HBproject/Bootloader') if '-f ' + m in script)
+        script = script.replace('/bin/ksh ', KSH + ' ')
         for old, new in (('unset BOOT_DEV BOOT_WORK BOOT_LOCK BOOT_TOOLS',
                           'export ' + ' '.join('%s=%s' % (k, q(v)) for k, v in env.items() if k.startswith('BOOT_'))),
                          ('S=/dev/shmem/bootscreen', 'S=%s/ram-s' % self.dir), ('/mnt/hbuser', self.dir + '/hbuser'),
-                         ('/dev/fs0', self.dev), ('/usr/HBproject/Bootloader', self.dir + '/Bootloader'),
+                         ('/dev/fs0', self.dev), (marker, self.dir + '/Bootloader'),
                          ('PATH=/bin:', 'PATH=%s:/bin:' % self.tools)):
             self.assertIn(old, script)
             script = script.replace(old, new)
+        script = script.replace('/dev/shmem/', self.dir + '/ram-')       # a copy of itself in RAM, if it makes one
         t.put(self.dir + '/copie_scr.sh', script.encode())
         if os.path.exists(self.dir + '/restarted'):
             os.remove(self.dir + '/restarted')
