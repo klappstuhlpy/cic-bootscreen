@@ -7,6 +7,7 @@ The fake tools (this file, called as cat/cp/cmp/flashit) behave like the unit's:
 import io
 import os
 import random
+import shlex
 import shutil
 import signal
 import subprocess
@@ -191,7 +192,7 @@ class Flash(unittest.TestCase):
         os.mkdir(cls.tools)
         for t in ('cat', 'cp', 'cmp', 'flashit'):
             with open(cls.tools + '/' + t, 'w') as f:
-                f.write('#!/bin/sh\nexec %s -IS %s %s "$@"\n' % (sys.executable, os.path.abspath(__file__), t))
+                f.write('#!/bin/sh\nexec %s -IS %s %s "$@"\n' % (shlex.quote(sys.executable), shlex.quote(os.path.abspath(__file__)), t))
             os.chmod(f.name, 0o755)
 
     def setUp(self):

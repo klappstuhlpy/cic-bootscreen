@@ -104,7 +104,9 @@ driver options of the recovery system were run. The hard disk was replaced by RA
 - Nothing was written on hardware. The recovery system has never been started on this car. Do the recovery test (`arm`) first.
 - That no sector is write protected in the real chip. BMW's own programming application only uses the erase command, never the unlock
   command, and a script of the unit erases the FPGA sector with plain `flashit`. A protected FPGA sector would end with exit code 2
-  before anything has changed. Protected picture sectors, with stock in the flash: also 2, after the FPGA sector is written back.
+  before anything has changed, and so would a protected first picture sector (0x680000), after the FPGA sector is written back. **A
+  protected second or third picture sector (0x6c0000, 0x700000) ends with 3 and stays there:** `flashit -d` erases all sectors before
+  it writes, so neither the flasher nor the recovery stick can put the first sector back (`car/test_recovery.py`, fake flash).
 - That a **partly** written or erased FPGA sector always makes the FPGA load fail: it follows from the load check in the IPL, not tested.
   If it is wrong, a power loss at that moment can brick the unit. BMW's own programming has a similar window when it writes the sector back.
 - That E-Sys can repair a unit that was left in recovery mode. It must also program the FPGA unit, see research-flash.md, section 4.
@@ -120,3 +122,9 @@ with NOR behaviour (writing only clears bits, erase per sector). Power off at ev
 errors once and permanent, wrong unit, damaged packs, damaged saved files, complete picture without its pack, full disk, stick pulled. After each: never a normal start with a
 broken picture. The one
 exception is a picture that is bad in the last comparison when no erase works any more = exit code 4.
+
+`car/test_recovery.py` (same requirements, about 10 minutes) cuts the power inside every erase and write (at single bytes, half erased),
+then runs the stick's own recovery script instead of `flash.sh`; it also covers write protected sectors and worn cells.
+
+`pc/verify_stick.py STICK [FS0.IMG]` checks a finished stick on the PC: hashes, boot image checksums with every picture, only the
+splash differs, and that the packs belong to the dump. Run it before the stick goes into the car.
