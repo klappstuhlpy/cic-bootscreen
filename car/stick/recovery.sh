@@ -49,6 +49,7 @@ if [ -f /usr/HBproject/Bootloader ]; then           # only in the recovery syste
         # Exactly that = not our doing: hands off. Every other result, also a failed comparison, goes on.
         if esys_begun; then
             log "the FPGA sector is as BMW's programming (E-Sys) leaves it, not as this app does. Nothing was written"
+            log "only if E-Sys is surely not programming the unit: restore by hand over telnet, see README, Do the recovery test first"
             exit 1
         fi
         log "writing the original picture"
@@ -82,7 +83,9 @@ if [ -f /dev/shmem/bootscreen.state ]; then
         [ "$word" = BEFORE ] && before=${before:-$rest}
         last="$word $rest"
     done < /dev/shmem/bootscreen.state
-    case $last in                                       # the same as danger() in bootscreen.c, but recovery mode (3) may restart
+    # Like danger() in bootscreen.c, but the installer may run, and restart the unit, in two cases with a warning on the page: recovery
+    # mode (3), and 5 with no warning before it, although the page then says DO NOT SWITCH OFF OR RESTART.
+    case $last in
         "END 0"|"END 1"|"END 2"|"END 3") ;;
         "END 5") [ "$before" = 0 ] || no_install "the page Boot screen shows a warning (5 after $before)" ;;
         *) no_install "the page Boot screen shows a warning ($last)" ;;

@@ -53,7 +53,7 @@ While it runs the page has no rows that do anything, `run.sh` refuses a second r
 CFW's installer restarts the unit when it has changed something. The script on **this** stick therefore does not start it while the flasher
 runs, after the flasher was killed, as long as a half written picture is known (`/mnt/hbuser/bootscreen/writing`), and while the last
 result is a warning: exit code 4, 5 after an earlier warning, or an unknown one. It writes the reason to `installer.txt` on the stick.
-After 3 the installer does run: a restart then is what the page asks for. So do not insert a newly built stick while a warning shows.
+After 3 the installer does run: a restart then is what the page asks for. It also runs after 5 without an earlier warning, although the page then says `DO NOT SWITCH OFF OR RESTART`. So do not insert a newly built stick while a warning shows.
 `writing` can be left over after a repair with E-Sys: delete it over telnet. `Read the flash again` also removes it, if the
 picture is complete and known.
 The other way round, nothing is written while the installer runs. A CFW stick without our part, and `Settings > CFW`, know nothing of

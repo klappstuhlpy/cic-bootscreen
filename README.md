@@ -36,6 +36,7 @@ In rare repair cases the original picture is written without recovery mode, and 
 
 - The last comparison finds a broken picture, and the FPGA sector cannot be erased again.
 - The picture is already broken with recovery mode off, and the recovery system in the flash differs from your backup.
+- The picture is already broken with recovery mode off, the recovery system is fine, but the FPGA sector cannot be erased.
 
 Not proven:
 
@@ -127,7 +128,14 @@ By hand over telnet, if the script does not start (`<stick>` = where the recover
 ksh <stick>/plugins/bootscreen/flash.sh <stick>/packs apply stock yes
 ```
 
-Restart the unit only when the last line starts with `OK:`.
+Restart the unit only when the last line starts with `OK:`. The recovery system has no `shutdown` command (file list of its image). The script on
+the stick restarts the unit with `cfwtool` from the stick. The same by hand, also untested there:
+
+```
+cp <stick>/CFW/cfwtool /tmp/cfwtool
+chmod 755 /tmp/cfwtool
+/tmp/cfwtool sysreboot
+```
 
 Do not write a picture if the test has not passed.
 
