@@ -175,11 +175,18 @@ main() {
     echo "$stick" > $S.stick                    # a menu that is still shown finds the stick again
     only_one || exit 0
     trap 'rm -f $S.script' EXIT
-    if [ -f /usr/HBproject/Bootloader ]; then   # only in the recovery system
+    # Only the recovery system has boot_BL.sh. Not the Bootloader program: its file is gone as soon as it runs.
+    if [ -f /usr/bin/boot_BL.sh ]; then
         recovery
     else
         normal < /dev/null > /dev/null 2>&1
     fi
     exit 0
 }
+# The launcher runs this from /HBpersistence, which is in the flash. After a write to /dev/fs0 a shell with an open file there cannot start
+# commands any more, not even the restart. So: go on from a copy in RAM. "copie_scr" stays in the name, only_one looks for it.
+case $0 in
+    /dev/shmem/*) cd / ;;
+    *) /bin/cp "$0" /dev/shmem/bootscreen-copie_scr.sh.$$ && exec /bin/ksh /dev/shmem/bootscreen-copie_scr.sh.$$ "$@" ;;
+esac
 main "$@"

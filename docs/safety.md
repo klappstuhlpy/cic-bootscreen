@@ -72,6 +72,16 @@ BMW's start script of the recovery system also changes files on every start: it 
 Before you use E-Sys after a test in which the stick did not run: start the normal system and insert the stick once, so that the menu
 reads the flash. That removes the test's mark.
 
+In the emulator BMW's recovery system did not put the tag back by itself: without the stick (or telnet, or the serial console) the unit
+stays in recovery mode.
+
+### Try the serial console first
+
+With a 3.3 V serial adapter on the board (57600 8N1) the boot loader can start the recovery system without anything being written by this
+project: hold RX low at power-on, release it within 10 seconds, press Enter at `=>`, type `boot 6dc0000`. A power cycle starts the normal
+system again. Seen in the emulator only. Do not use `memperf`, `memtest`, `go`, `bios`, `download`, `zmodem`, `diag_p1j` or `rsupdate`.
+The recovery system itself writes a little (its settings partition, `/mnt/logistics`) and deletes old zip files on the hard disk.
+
 **Passed** only if the last line of `recovery.txt` on the stick is `restarting` (before it: `recovery test: ...` or `untest: 0 ...`), **and** the unit starts normally again.
 If there is no `recovery.txt`, the script did not start or did not find the stick: not passed. `Restore the original picture` in the menu also
 ends recovery mode, but it does not prove that the recovery works.

@@ -66,7 +66,7 @@ class Stick(unittest.TestCase):
         self.build()
         self.root = root = t / 'root'
         shutil.rmtree(root, ignore_errors=True)
-        for folder in ('usr/HBproject', 'mnt/hbuser/bootscreen', 'dev/shmem', 'fs'):
+        for folder in ('usr/bin', 'mnt/hbuser/bootscreen', 'dev/shmem', 'fs'):
             (root / folder).mkdir(parents=True)
         self.stick = stick = root / 'mnt/umass00100t12'
         (t / 'out').rename(stick)
@@ -76,7 +76,7 @@ class Stick(unittest.TestCase):
         (stick / 'BOOTSCREEN/restart').write_text(f'#!{KSH}\necho restart >> "$T/calls"\n')
         (stick / 'BOOTSCREEN/menu').write_text(f'#!{KSH}\nR={root}\necho "menu $1" >> "$T/calls"\n[ "$1" = restore ] && exit\n{menu}\n')
         if recovery:
-            (root / 'usr/HBproject/Bootloader').touch()
+            (root / 'usr/bin/boot_BL.sh').touch()
         if recovery:                                                                # the flasher's copies of the unit's own content
             for name in sets:
                 old = name.startswith('old ')                                       # of another firmware
@@ -87,10 +87,15 @@ class Stick(unittest.TestCase):
         for name, text in (files or {}).items():
             (root / name).write_text(text)
         script = build_stick.transform((stick / 'copie_scr.sh').read_bytes()).decode()
-        for path in ('/usr/HBproject/', '/fs/usb', '/mnt/umass', '/mnt/hbuser', '/dev/shmem/', '/dev/fs0'):
+        for path in ('/usr/bin/boot_BL.sh', '/fs/usb', '/mnt/umass', '/mnt/hbuser', '/dev/shmem/', '/dev/fs0'):
             self.assertIn(path, script)
             script = script.replace(path, f'{root}{path}')
         script = script.replace('PATH=/bin:', f'PATH={t}/bin:/bin:')
+        for tool in ('cp', 'ksh'):                                                  # the copy of itself in RAM
+            script = script.replace(f'/bin/{tool} ', f'{t}/own/{tool} ' if tool == 'cp' else f'{KSH} ')
+        (t / 'own').mkdir(exist_ok=True)
+        if not (t / 'own/cp').exists():
+            (t / 'own/cp').symlink_to('/bin/cp')
         (t / 'bin').mkdir(exist_ok=True)
         (t / 'bin/cp').unlink(missing_ok=True)
         if not (t / 'bin/ksh').exists():
@@ -116,6 +121,7 @@ class Stick(unittest.TestCase):
     def test_recovery(self):
         done = ['check', 'apply stock yes', 'restart']
         self.assertEqual(self.run_stick(True, 3), done)
+        self.assertEqual(len(list((self.root / 'dev/shmem').glob('bootscreen-copie_scr.sh.*'))), 1)   # ran from RAM, not from the flash
         for text in ('hard disk: there', 'check: 3', 'apply stock: 0', 'restarting'):
             self.assertIn(text, self.log)
         self.assertFalse((self.root / 'dev/shmem/bootscreen.script').exists())

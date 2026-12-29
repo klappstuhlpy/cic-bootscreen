@@ -31,7 +31,8 @@ def event(kind):
         path = os.path.join(os.environ['CALLS'], name)
         with open(path, 'ab') as f:
             f.write(b'.')
-        n = os.path.getsize(path)
+            f.flush()
+            n = f.tell()      # the end of this call's own dot: two tools of a pipe never get the same number
         for fault in filter(None, faults):
             k, span, what = fault.split(':')
             a, _, b = span.partition('-')

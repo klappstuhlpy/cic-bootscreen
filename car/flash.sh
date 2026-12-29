@@ -76,7 +76,8 @@ at() {
 }
 in_fpga() { [ "$1" -ge $FPGA1 ] && [ "$1" -le $FPGA2 ]; }
 
-# rest_equal POSITION < CONTENT: is there no difference outside the FPGA sector before POSITION? The content must have a wrong byte at
+# rest_equal POSITION < CONTENT: is there no difference outside the FPGA sector before POSITION? (For that sector the content has the unit's
+# own FPGA data: with only the tag cleared that is 4 differing bytes to read past, not 256 K of them.) The content must have a wrong byte at
 # POSITION: that difference must be seen, otherwise the comparison has ended too early.
 rest_equal() {
     say "Comparing, please wait."
@@ -89,7 +90,7 @@ rest_equal() {
 # The wrong byte is a letter: the byte in the flash cannot be both.
 only_fpga_differs() {
     for x in x y; do
-        { cat "${O}p0-head" "${O}blank" "${O}p0-tail" "${DEV}p1" "${O}p2-head"; print -n $x; } 2>/dev/null | rest_equal $SPLASH1 && return 0
+        { cat "${O}p0-head" "${O}fpga.bin" "${O}p0-tail" "${DEV}p1" "${O}p2-head"; print -n $x; } 2>/dev/null | rest_equal $SPLASH1 && return 0
     done
     return 1
 }
@@ -97,7 +98,7 @@ only_fpga_differs() {
 in_flash() {
     if [ $STATE != partial ]; then at "$1" "${O}fpga.bin"; [ $POS = $END ]; return; fi
     for try in 1 2; do
-        cat "${O}p0-head" "${O}blank" "${O}p0-tail" "${DEV}p1" "${O}p2-head" "$1" "${O}blank" 2>/dev/null | rest_equal $END && return 0
+        cat "${O}p0-head" "${O}fpga.bin" "${O}p0-tail" "${DEV}p1" "${O}p2-head" "$1" "${O}blank" 2>/dev/null | rest_equal $END && return 0
     done
     return 1
 }
