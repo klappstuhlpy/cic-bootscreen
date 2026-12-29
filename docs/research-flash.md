@@ -1,7 +1,7 @@
 # Changing the CIC boot splash in flash: facts before writing code
 
 Date 2026-12-28. Static analysis only, nothing was run on or written to a unit.
-Source: `car/Backup_CIC_2026-12-22/FS0.IMG` (this car). All addresses are chip offsets in `/dev/fs0` unless marked "p2+".
+Source: `FS0.IMG`, the flash backup of the author's unit ("this car", 1123S Build 46; not in the repository). All addresses are chip offsets in `/dev/fs0` unless marked "p2+".
 IPL addresses are virtual (`0x80000000` + file offset in fs0p0). Startup addresses are `0x88010000` + p2 offset.
 
 Labels: **PROVEN** = bytes, strings or disassembly read. **INFERRED** = follows from evidence, not observed. **UNKNOWN** = not answered.
@@ -168,7 +168,7 @@ What follows for this project (INFERRED, not tested):
   leave the unit in the emergency system. So E-Sys has to program that unit too, not only the ones that differ.
 - **We erase the whole sector and never only invalidate the header.** With the rest intact BMW's code could put `.HDG` back by itself. The next
   start would then be the normal one, with a half written picture: the brick case.
-- "First 4 bytes zero, rest intact" is BMW's programming, not an unfinished run of ours. `car/stick/recovery.sh` leaves the flash alone then.
+- "First 4 bytes zero, rest intact" is BMW's programming, not an unfinished run of ours. `car/stick/stick.sh` leaves the flash alone then.
 
 BMW therefore does not write p2 from the normal system. The PSdZ archive was not needed and not opened, so the tester's exact order is UNKNOWN.
 

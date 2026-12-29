@@ -1,183 +1,122 @@
-# cic-bootscreen
+# Bootscreen Swap
 
-Replaces the boot picture of a BMW CIC HIGH head unit. A PC tool builds the pictures from your own flash backup, and an app on the unit
-writes them and restores the original.
+Boot picture changer for the BMW CIC HIGH, from a USB stick: NBT pictures or any picture of your own. No plugin framework, no coding. Plug in the
+stick, and its own menu comes up on the screen. Turn the iDrive knob to choose, press to confirm. Nothing is written without your choice
+and a confirmation.
 
-> **Never run on a real unit. It can brick the unit.** All evidence comes from tests on the PC and in an emulator.
+![Menu of the stick](docs/images/menu.png)
+
+> **Never run on a real unit. It can brick the unit.** All evidence comes from tests on the PC and in an emulator. Read
+> [Risk, recovery test and rules](docs/safety.md) before you try it. All screenshots here are from the emulator, with a fake flash.
+
+There is no ready-made download: the pictures are packed on your PC, from the flash backup of **your** unit. They contain BMW data, do not share them.
+
+## Features
+
+- A menu with your pictures. The one that is in the flash is marked.
+- Compares the flash with your backup first. Does not write if anything is different.
+- Saves the original, writes, compares, and shows the steps while it works.
+- Restores the original picture.
+- If power fails while it writes, the unit should start its recovery system, and the same stick should restore the original there. **Untested on a
+  unit**, so there is a recovery test for it in the menu.
 
 ![BMW M picture drawn by the car's layermanager in the emulator](docs/images/layermanager-bmw-m.png)
 
+*A boot picture, drawn by the car's own program in the emulator.*
+
+## Make the stick
+
+You need a CIC HIGH, a dump of its whole flash (`/dev/fs0`, 128 MiB), Python 3 (tested with 3.12 and 3.13), and an empty FAT32 USB stick. To build the
+menu: Linux or WSL, Docker, the QNX 6.3.2 SDK and the Docker image `bmw-cic-sh4-sdk:qnx632`.
+
+1. Pack the pictures:
+
+   ```
+   python -m pip install -r pc/requirements.txt
+   python pc/bootpack.py FS0.IMG out/packs my-picture.png path/to/nbt/images
+   ```
+
+   `FS0.IMG` is the dump of **your** unit. Any picture works; it is scaled and centred on black. A folder means all NBT `eva_splash_*.png` files
+   in it. You need at least one picture, and at most 28 fit in the menu. Format: [docs/pack-format.md](docs/pack-format.md).
+2. Build the menu, in Linux or WSL:
+
+   ```
+   SDK=/path/to/qnx632-sdk sh car/menu/build.sh
+   ```
+3. Put everything together. The folder `out/stick` must be empty or missing:
+
+   ```
+   python pc/build_stick.py --packs out/packs out/stick
+   ```
+4. Copy the content of `out/stick` (`copie_scr.sh`, `BOOTSCREEN` and `packs`) to the root of the stick.
+
+## Install a picture
+
+**First time: do the [recovery test](docs/safety.md#do-the-recovery-test-first) before you write a picture**, and prepare what is listed
+[there](docs/safety.md#before-the-first-test).
+
+1. Connect a charger, keep the ignition on, and wait until the CIC is fully up. The menu cannot keep the unit awake.
+2. Plug in the stick. The menu comes up and first reads the flash. This takes some minutes, nothing is written.
+3. `Choose a picture`, choose one, then turn to `YES, write it now` and press.
+4. Wait for `DONE`. **Do not switch off, do not restart, leave the stick in.**
+5. `Restart the unit`.
+
 | | |
 |---|---|
-| ![Page](docs/images/app.png) | ![List of pictures](docs/images/app-list.png) |
-| ![Confirmation](docs/images/app-confirm.png) | ![Writing](docs/images/app-running.png) |
+| ![List of pictures](docs/images/menu-list.png) | ![Confirmation](docs/images/menu-confirm.png) |
+| ![Writing](docs/images/menu-running.png) | ![Done](docs/images/menu-done.png) |
 
-Screenshots from the emulator, with a fake flash. [More screenshots](docs/app.md#use).
+**Follow the screen.** While it says `DO NOT SWITCH OFF OR RESTART`, do exactly that, and do not plug in another stick. What each message
+means: [docs/menu.md](docs/menu.md#what-the-menu-says). **Never have this stick inserted while E-Sys programs the unit.**
 
-## Risk
+If the menu cannot read the knob, it only shows the state. `Close` ends the menu; pull the stick and plug it in again to come back.
 
-The picture is inside the boot image in the flash. If that part is half written and the unit starts from it, the unit will probably
-hang or restart again and again. It does not switch to its recovery system by itself in that case.
+## Get the original back
 
-So the flasher first erases the FPGA sector. From then on a start should lead to BMW's recovery system. It puts that sector back only when the
-new picture has been compared with the flash. If power fails in between: start the unit, insert the stick, and it should restore the original
-from the recovery system. A stick that is already inserted at the start is not run (so says CFW's installer): pull it
-and insert it again.
+Plug in the stick, `Restore the original picture`, `YES, write it now`, wait for `DONE`, restart. Pulling the stick alone does not bring it back.
 
-**If the recovery system does not start either**, the stick, telnet and E-Sys cannot help. Only the serial console or a chip programmer is
-left. Both are untested.
+The saved originals stay in `/mnt/hbuser/bootscreen` on the unit (about 40 MB). Delete them only when the original picture is in the flash.
 
-**E-Sys is not a simple way back.** It must also program the software unit of the FPGA, not only units that differ. BMW's programming marks the
-FPGA sector with 4 zero bytes and later restores them from the rest of the sector. After our full erase there is no rest, so
-E-Sys without the FPGA unit may finish and leave the unit in the recovery system. This is inferred from BMW's code, never tested:
-[details](docs/research-flash.md#4-writing-flash-on-a-running-unit).
+## Logs
 
-In rare repair cases the original picture is written without recovery mode, and a power loss at that moment can brick the unit:
+On the stick: `menu.txt` (the menu, written when it ends), `packs/report.txt` (the last run of the flasher) and `recovery.txt` (only in the recovery
+system). No menu and no `menu.txt`: the unit did not start the script. If something goes wrong, open an [issue](../../issues) with these files, your car
+and the CIC software version. Do not attach anything else from `packs`.
 
-- The last comparison finds a broken picture, and the FPGA sector cannot be erased again.
-- The picture is already broken with recovery mode off, and the recovery system in the flash differs from your backup.
-- The picture is already broken with recovery mode off, the recovery system is fine, but the FPGA sector cannot be erased.
+## Repository layout
 
-Not proven:
-
-- Anything on a real unit, on any firmware version. The emulator tests used 1123S Build 46.
-- A start from a changed boot image. It was not tried in the emulator either.
-- That a partly erased or partly written FPGA sector also leads to the recovery system. If it does not, a power loss at that moment can
-  brick the unit.
-- The real recovery system: that it starts, that it runs the stick, and that E-Sys or telnet work there.
-- That a real unit starts the script on the stick, also in the normal system.
-- `splash_narrow` (800x480): never drawn. Only `splash_wide` (1280x480) was, in the emulator.
-- That the flash sectors are not write protected.
-
-If the unit's `layermanager` cannot load the picture, it ends and draws nothing at all (seen in the emulator). The PC tool therefore only
-writes PNGs in the format of the original.
-
-Details: [app](docs/app.md#proven-and-not-proven), [flasher](docs/flasher.md#not-proven).
-
-**Do not edit `/etc` or swap the splash by hand on the running unit.** The SpoolStreet thread "A word of caution...." (CIC Development, 2017)
-reports a bricked CIC after symlinking the splash and `chmod` on `/etc`. The cause was not proven.
-
-## Before the first test
-
-- Make a fresh dump of the whole flash (`/dev/fs0`, 128 MiB), before the boot picture is changed for the first time. Keep it. This project has
-  no tool for that.
-- Save FA, SVT, CAFD and FSC with your BMW tools. Have E-Sys ready with the firmware for your unit, **including the software unit of the
-  FPGA**.
-- Have a telnet connection to the unit that works in the normal system. Whether it works in the recovery system is not known.
-- Connect a charger and keep the ignition on. **The app cannot keep the unit awake.**
-
-## What you need
-
-- A CIC HIGH with `REMOTE_HMI=aktiv` coded. CFW shows no menus without it.
-- On the PC: Python 3 (tested with 3.12 and 3.13).
-- [CFW](https://github.com/josemalm32/cic-plugin-framework) 0.12.0: the source and `CFW-0.12.0-usb.zip` from its releases.
-- To build the app: Linux or WSL, Docker, the QNX 6.3.2 SDK and the Docker image `bmw-cic-sh4-sdk:qnx632`.
-- An empty FAT32 USB stick.
-
-## Build the packs
-
-```
-python -m pip install -r pc/requirements.txt
-python pc/bootpack.py FS0.IMG out/packs my-picture.png path/to/nbt/images
-```
-
-`FS0.IMG` is the dump of **your** unit. Any picture works; it is scaled and centred on black. A folder means all NBT `eva_splash_*.png` files in
-it. The result is `out/packs/stock` (the original), `out/packs/unit` (only for comparing) and one pack per picture. At least one picture
-is needed besides `stock`, and at most 28 fit in the app. Format: [docs/pack-format.md](docs/pack-format.md).
-
-## Build the stick
-
-```
-CFW=/path/to/cfw SDK=/path/to/qnx632-sdk sh car/app/build.sh
-python pc/build_stick.py --cfw /path/to/cfw --release CFW-0.12.0-usb.zip --packs out/packs out/stick
-```
-
-Copy the content of `out/stick` to the stick. Delete the folder before you build again: it must be empty or missing. Packs and stick contain BMW
-data from your unit: do not share them.
-
-## Install
-
-Insert the stick when the unit has fully started. It should install CFW and the app and restart the unit once. Then open
-**Settings > Boot screen** with the stick inserted. The app first reads the flash, which takes some minutes.
-
-If nothing gets installed, look for the reason in `installer.txt` on the stick. Do not insert a newly built stick while the page shows a
-warning: it installs the new app and restarts the unit.
-
-## Do the recovery test first
-
-It erases only the FPGA sector, not the picture. But the recovery system was never started on this car:
-
-- **If it does not start**, only the serial console or a chip programmer is left. Both are untested.
-- If it starts but does not run the stick, telnet or E-Sys **with the FPGA unit** may help. Have both ready before the test.
-
-BMW's start script of the recovery system also changes files on every start: it renames or deletes some `/mnt/logistics/*.bst` and deletes
-`/mnt/hbdata/IBA/swe1/*.zip`.
-
-1. Choose `Recovery test` and confirm. The page must say `RECOVERY MODE IS ON`.
-2. Restart the unit, then insert the same stick (if it is still in: pull it and insert it again) and wait. There is no menu.
-3. The stick should write the original picture back and restart the unit.
-
-**Passed** only if the last lines of `recovery.txt` on the stick are `apply stock: 0 ...` and `restarting`, **and** the unit starts normally again.
-If there is no `recovery.txt`, the script did not start or did not find the stick: not passed. `Restore the original picture` in the app also
-ends recovery mode, but it does not prove that the recovery works.
-
-By hand over telnet, if the script does not start (`<stick>` = where the recovery system mounts the stick, which is not known; try `/fs/usb0` and
-`/mnt/umass*`):
-
-```
-ksh <stick>/plugins/bootscreen/flash.sh <stick>/packs apply stock yes
-```
-
-Restart the unit only when the last line starts with `OK:`. The recovery system has no `shutdown` command (file list of its image). The script on
-the stick restarts the unit with `cfwtool` from the stick. The same by hand, also untested there:
-
-```
-cp <stick>/CFW/cfwtool /tmp/cfwtool
-chmod 755 /tmp/cfwtool
-/tmp/cfwtool sysreboot
-```
-
-Do not write a picture if the test has not passed.
-
-## Write and restore
-
-- `Choose a picture`, choose one, then `YES, write it now`. Wait for `DONE`, then restart the unit.
-- `Restore the original picture` works the same way. After the first write it also works without the stick.
-
-Removing the app or CFW does not bring the original picture back. Restore it first: [Remove the app](docs/app.md#remove-the-app).
-
-## Rules
-
-- **Follow the page.** `DO NOT SWITCH OFF OR RESTART` means exactly that. What each message means:
-  [docs/app.md](docs/app.md#what-the-page-says).
-- **Do not use `Settings > CFW` or another CFW stick** while the flasher runs or a warning shows. They can restart the unit.
-- **Never have this stick inserted while E-Sys programs the unit.** It could write to the flash and restart the unit in the middle of the
-  programming.
-- **If the stick was inserted in the recovery system**, do not cut the power. Wait until the unit restarts by itself or `recovery.txt` on the
-  stick shows the result. If you pulled the stick early, the script may still be writing: give it time (15 minutes or more, the real time is not
-  known) before you restart. Restart the unit before you use E-Sys.
-- **If the flasher was killed**, its lock stays and every new run is refused. Do not restart if it was writing. Over telnet, check with
-  `pidin arg` that no `flashit` and no `flash.sh` is running, delete `/dev/shmem/bootscreen.lock`, then restore the original. Without telnet only
-  a restart with the stick is left, which is untested.
-- **After a repair with E-Sys**, the file `/mnt/hbuser/bootscreen/writing` can be left over. The stick then installs nothing and writes the
-  reason to `installer.txt`. Once the unit starts normally, delete the file over telnet. `Read the flash again` in the app also removes
-  it, if the picture is complete and known.
-
-## How it works
-
-| Part | |
+| Path | What it is |
 |---|---|
-| `pc/bootpack.py` | puts the picture into a copy of the boot image; only 0x680000-0x73ffff of the flash changes |
-| `car/flash.sh` | compares the flash with your backup, saves the original, writes, compares: [docs/flasher.md](docs/flasher.md) |
-| `car/app/` | the page in Settings, starts `flash.sh` as its own process: [docs/app.md](docs/app.md) |
-| `car/stick/recovery.sh` | restores the original in the recovery system |
-| `pc/build_stick.py` | puts CFW, app and packs together |
-
-The boot code behind this: [docs/research-flash.md](docs/research-flash.md).
+| `pc/bootpack.py` | makes the packs: puts a picture into a copy of the boot image. Only 0x680000-0x73ffff of the flash changes |
+| `pc/build_stick.py` | puts menu, flasher and packs together |
+| `car/stick/stick.sh` | `copie_scr.sh` in plain text: shows the menu, or restores the original in the recovery system |
+| `car/menu/` | the menu: [docs/menu.md](docs/menu.md) |
+| `car/flash.sh` | the flasher: checks, backup, write, compare, restore: [docs/flasher.md](docs/flasher.md) |
+| `car/emulator/` | the fake flash for the emulator |
+| [docs/](docs/README.md) | index of all documents. Overview: [how it works](docs/how-it-works.md). For reviewers: [review](docs/review.md) |
 
 PC tests: `python -m unittest discover -s pc`. Set `CIC_FS0` (and `CIC_NBT`) to include your real backup and pictures. Tests for the unit's
-part: [flasher](docs/flasher.md#tests), [app](docs/app.md#tests).
+part: [flasher](docs/flasher.md#tests), [menu](docs/menu.md#tests).
+
+## Credits
+
+Made by [klappstuhlpy](https://github.com/klappstuhlpy).
+
+This project uses or builds on the work of others. None of them has reviewed or endorsed it.
+
+- jmalm ([josemalm32](https://github.com/josemalm32)) and scrypt_tokens: instmenu, the install menu of the CarPlay stick. The menu here is built
+  from it. Also josemalm32's [AAPlugin](https://github.com/josemalm32/bmw-cic-androidauto): the screen code in instmenu, the encoding of the start
+  script and the way to restart the unit.
+- [dxdragos1](https://github.com/dxdragos1): [nbt-evo-chimes-cic](https://github.com/dxdragos1/nbt-evo-chimes-cic), a stick that works without a
+  framework. It gave the idea for this one.
+- [isaacrivas10](https://github.com/isaacrivas10): [bmw-cic-emulator](https://github.com/isaacrivas10/bmw-cic-emulator), used for all emulator tests.
+- [python-lzo](https://pypi.org/project/python-lzo/) (GPL-2.0): unpacks and packs the boot image, only on the PC.
+- rhodesman on SpoolStreet, for the warning in the thread [A word of caution....](https://spoolstreet.com/threads/a-word-of-caution.2083/).
+
+## Disclaimer
+
+Use at your own risk. Not affiliated with or endorsed by BMW. "BMW", "CIC" and "NBT" are used only to describe what the software works with.
 
 ## License
 
-[PolyForm Noncommercial 1.0.0](LICENSE), see also [NOTICE](NOTICE). Not affiliated with BMW.
+[PolyForm Noncommercial 1.0.0](LICENSE), see also [NOTICE](NOTICE). The pictures belong to their owners.

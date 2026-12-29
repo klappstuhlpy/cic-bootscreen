@@ -3,14 +3,18 @@ Required Notice: Copyright (c) 2026 klappstuhlpy (https://github.com/klappstuhlp
 cic-bootscreen is distributed under the PolyForm Noncommercial License 1.0.0
 (file LICENSE, https://polyformproject.org/licenses/noncommercial/1.0.0).
 
-CIC Plugin Framework (CFW), https://github.com/josemalm32/cic-plugin-framework
-  The app is built with the headers of CFW and runs in it. pc/build_stick.py puts
-  CFW's own release on the USB stick, with its license and notice. CFW's installer
-  script copie_scr.sh is changed there: our part for the recovery system
-  (car/stick/recovery.sh) is put in front of it. CFW itself is not in this
-  repository. License: PolyForm Noncommercial License 1.0.0.
+Parts of other projects, all under the same license:
 
 Required Notice: Copyright (c) 2026 josemalm32 (https://github.com/josemalm32)
+Required Notice: Install menu by jmalm and scrypt_tokens
+
+  instmenu, the install menu of the CarPlay stick for the CIC
+    car/menu/knob.h and most of car/menu/menu.c, changed. Its screen code comes
+    from AAPlugin (aapsplash.c).
+  AAPlugin, https://github.com/josemalm32/bmw-cic-androidauto
+    the encoding of copie_scr.sh in pc/build_stick.py, written again after
+    tools/encdec_sh.py. car/menu/restart.c does the same as its
+    "dspload sysreboot".
 
 python-lzo (GPL-2.0) is used by pc/bootpack.py. It is installed separately with
 pip and is not bundled. The same is true for Pillow, which has its own license.

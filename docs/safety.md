@@ -1,0 +1,109 @@
+# Risk, recovery test and rules
+
+**Never run on a real unit. It can brick the unit.** Read all of this before the first try.
+
+## Risk
+
+The picture is inside the boot image in the flash. If that part is half written and the unit starts from it, the unit will probably
+hang or restart again and again. It does not switch to its recovery system by itself in that case.
+
+So the flasher first erases the FPGA sector. From then on a start should lead to BMW's recovery system. It puts that sector back only when the
+new picture has been compared with the flash. If power fails in between: start the unit, insert the stick, and it should restore the original
+from the recovery system. A stick that is already inserted at the start is not run (BMW's
+launcher ignores the first seconds, read from its code): pull it and insert it again.
+
+**If the recovery system does not start either**, the stick, telnet and E-Sys cannot help. Only the serial console or a chip programmer is
+left. Both are untested.
+
+**E-Sys is not a simple way back.** It must also program the software unit of the FPGA, not only units that differ. BMW's programming marks the
+FPGA sector with 4 zero bytes and later restores them from the rest of the sector. After our full erase there is no rest, so
+E-Sys without the FPGA unit may finish and leave the unit in the recovery system. This is inferred from BMW's code, never tested:
+[details](research-flash.md#4-writing-flash-on-a-running-unit).
+
+In rare repair cases the original picture is written without recovery mode, and a power loss at that moment can brick the unit:
+
+- The last comparison finds a broken picture, and the FPGA sector cannot be erased again.
+- The picture is already broken with recovery mode off, and the recovery system in the flash differs from your backup.
+- The picture is already broken with recovery mode off, the recovery system is fine, but the FPGA sector cannot be erased.
+
+Not proven:
+
+- Anything on a real unit, on any firmware version. The emulator tests used 1123S Build 46.
+- A start from a changed boot image. It was not tried in the emulator either.
+- That a partly erased or partly written FPGA sector also leads to the recovery system. If it does not, a power loss at that moment can
+  brick the unit.
+- The real recovery system: that it starts, that it runs the stick, and that E-Sys or telnet work there.
+- That a real unit starts the script on the stick, also in the normal system.
+- `splash_narrow` (800x480): never drawn. Only `splash_wide` (1280x480) was, in the emulator.
+- That the flash sectors are not write protected.
+
+If the unit's `layermanager` cannot load the picture, it ends and draws nothing at all (seen in the emulator). The PC tool therefore only
+writes PNGs in the format of the original.
+
+Details: [menu](menu.md#proven-and-not-proven), [flasher](flasher.md#not-proven).
+
+**Do not edit `/etc` or swap the splash by hand on the running unit.** The SpoolStreet thread
+["A word of caution...."](https://spoolstreet.com/threads/a-word-of-caution.2083/) (CIC Development, 2017)
+reports a bricked CIC after symlinking the splash and `chmod` on `/etc`. The cause was not proven.
+
+## Before the first test
+
+- Make a fresh dump of the whole flash (`/dev/fs0`, 128 MiB), before the boot picture is changed for the first time. Keep it. This project has
+  no tool for that.
+- Save FA, SVT, CAFD and FSC with your BMW tools. Have E-Sys ready with the firmware for your unit, **including the software unit of the
+  FPGA**.
+- Have a telnet connection to the unit that works in the normal system. Whether it works in the recovery system is not known.
+- Connect a charger and keep the ignition on. **The menu cannot keep the unit awake.**
+
+## Do the recovery test first
+
+It erases only the FPGA sector, not the picture. But the recovery system was never started on this car:
+
+- **If it does not start**, only the serial console or a chip programmer is left. Both are untested.
+- If it starts but does not run the stick, telnet or E-Sys **with the FPGA unit** may help. Have both ready before the test.
+
+BMW's start script of the recovery system also changes files on every start: it renames or deletes some `/mnt/logistics/*.bst` and deletes
+`/mnt/hbdata/IBA/swe1/*.zip`.
+
+1. Choose `Recovery test` and confirm. The menu must say `RECOVERY MODE IS ON`.
+2. `Restart the unit` in the menu, then insert the same stick (if it is still in: pull it and insert it again) and wait. There is no menu.
+3. The stick should write the original picture back and restart the unit.
+
+**Passed** only if the last lines of `recovery.txt` on the stick are `apply stock: 0 ...` and `restarting`, **and** the unit starts normally again.
+If there is no `recovery.txt`, the script did not start or did not find the stick: not passed. `Restore the original picture` in the menu also
+ends recovery mode, but it does not prove that the recovery works.
+
+By hand over telnet, if the script does not start (`<stick>` = where the recovery system mounts the stick, which is not known; try `/fs/usb0` and
+`/mnt/umass*`):
+
+```
+ksh <stick>/BOOTSCREEN/flash.sh <stick>/packs apply stock yes
+```
+
+Restart the unit only when the last line starts with `OK:`. The recovery system has no `shutdown` command (file list of its image). The script on
+the stick restarts the unit with the small program `BOOTSCREEN/restart`. The same by hand, also untested there:
+
+```
+cp <stick>/BOOTSCREEN/restart /dev/shmem/restart
+chmod 755 /dev/shmem/restart
+/dev/shmem/restart
+```
+
+Do not write a picture if the test has not passed.
+
+## Rules
+
+- **Follow the screen.** `DO NOT SWITCH OFF OR RESTART` means exactly that. What each message means:
+  [menu.md](menu.md#what-the-menu-says).
+- **Do not insert another stick** (CarPlay, Android Auto, map updates) while the flasher runs or a warning shows. Such sticks can restart the
+  unit.
+- **Never have this stick inserted while E-Sys programs the unit.** It could write to the flash and restart the unit in the middle of the
+  programming.
+- **If the stick was inserted in the recovery system**, do not cut the power. Wait until the unit restarts by itself or `recovery.txt` on the
+  stick shows the result. If you pulled the stick early, the script may still be writing: give it time (15 minutes or more, the real time is not
+  known) before you restart. Restart the unit before you use E-Sys.
+- **If the flasher was killed**, its lock stays and every new run is refused. Do not restart if it was writing. Over telnet, check with
+  `pidin arg` that no `flashit` and no `flash.sh` is running, delete `/dev/shmem/bootscreen.lock`, then restore the original. Without telnet only
+  a restart with the stick is left, which is untested.
+- **After a repair with E-Sys**, the file `/mnt/hbuser/bootscreen/writing` can be left over. The menu then does not restart the unit. Once the unit
+  starts normally, `Read the flash again` removes the file if the picture is complete and known. Otherwise delete it over telnet.

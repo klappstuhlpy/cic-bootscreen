@@ -1,14 +1,13 @@
 #!/bin/ksh
-# Started by the app (bootscreen.c) as a process of its own. Runs flash.sh and leaves its output and its end in RAM for the app:
+# Started by the menu (car/menu) as a process of its own, from RAM. Runs flash.sh and leaves its output and its end in RAM for the menu:
 #   RUN <pid> <command> <name>      first line
-#   BEFORE <code>                   danger left by the runs before: 0 none, else 3, 4, 5 or 255 (no result), see danger() in bootscreen.c
+#   BEFORE <code>                   danger left by the runs before: 0 none, else 3, 4, 5 or 255 (no result), see danger() in pages.h
 #   ...                             output of flash.sh
 #   END <exit code>                 last line. Without it the end is not known.
 # The file is gone after a restart, like the lock of flash.sh.
 #
 #   run.sh PACKS check | apply NAME yes | arm yes
 STATE=/dev/shmem/bootscreen.state
-INSTALLER=/dev/shmem/bootscreen.installer      # pid of the stick script (car/stick/recovery.sh)
 
 main() {
     # The test overrides of flash.sh must never come in from outside on a unit.
@@ -35,14 +34,7 @@ main() {
     [ "$2" = apply ] && name=$3
     echo "RUN $$ $2 $name
 BEFORE ${before:-0}"
-    # CFW's installer may restart the unit when it is done. It writes its pid first and then looks at our file, we do it the other way
-    # round. ponytail: a new process with the pid of an ended installer blocks writing until the next start.
-    if [ "$2" != check ] && [ -f $INSTALLER ] && read -r pid < $INSTALLER && kill -0 "$pid" 2>/dev/null; then
-        echo "REFUSED: the CFW installer is running. Try later. If it surely is not, delete $INSTALLER"
-        [ "$before" = 0 ] && echo "END 1" || echo "END 5"
-        exit 0
-    fi
-    /bin/ksh "${0%/*}/flash.sh" "$@"
+    /bin/ksh "${0%/*}/bootscreen-flash.sh" "$@"
     echo "END $?"
     exit 0
 }

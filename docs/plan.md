@@ -1,8 +1,8 @@
-# CIC boot screen plugin: plan (also the spec)
+# Bootscreen Swap: plan (also the spec)
 
 Goal: the user picks a boot picture (any iDrive generation or own image) and the CIC HIGH shows it natively at boot,
-by replacing etc/splash_wide.png / splash_narrow.png inside the compressed boot IFS. Standalone app on
-josemalm32/cic-plugin-framework (CFW) with a USB stick installer. Still pictures only; animation is a later version.
+by replacing etc/splash_wide.png / splash_narrow.png inside the compressed boot IFS. A USB stick with
+its own menu, nothing installed on the unit. Still pictures only; animation is a later version.
 
 ## Global Constraints
 - Read docs/research-flash.md before anything that touches the image or flash. It is binding.
@@ -17,15 +17,15 @@ josemalm32/cic-plugin-framework (CFW) with a USB stick installer. Still pictures
   (order in docs/research-flash.md verdict). It refuses without an explicit user confirmation.
 - Never claim in-car compatibility: everything is untested on hardware and the docs say so.
 - Git: author is the configured git user only. No Co-Authored-By, no AI attribution, no session links.
-- CFW is PolyForm Noncommercial 1.0.0: keep its required notice; this project is noncommercial.
+- The menu contains code of instmenu (PolyForm Noncommercial 1.0.0): keep its required notices; this project is noncommercial.
 - Smallest thing that works; no unrequested features.
 
-## Inputs on this PC
-- Car flash backup: C:\Users\bened\Desktop\KFZ Codierung\CarPlay\car\Backup_CIC_2026-12-22\FS0.IMG
-- Emulator repo (IFS parser/decompressor emulator/image/ifsinfo.py, mkifs.py): ..\bmw-cic-emulator ; WSL copy /home/parzival/emu-build
-- CFW checkout: C:\ti\work\cfw ; QNX 6.3.2 SDK Docker image bmw-cic-sh4-sdk:qnx632
-- NBT pictures: C:\Users\bened\psdz-nbt\extracted\swfl_0000271a.bin.007_051_002\hu-omap\fs\sda0\repository\istep\opt\car\data\eva\images
-- Python: py -3.13 (Windows) or python3 (WSL Ubuntu)
+## Inputs (not in the repository)
+- `FS0.IMG`: flash backup of the author's unit (1123S Build 46). The tests find it with `CIC_FS0`.
+- Emulator: https://github.com/isaacrivas10/bmw-cic-emulator (IFS parser and builder: `emulator/image/ifsinfo.py`, `mkifs.py`)
+- QNX 6.3.2 SDK, Docker image `bmw-cic-sh4-sdk:qnx632`
+- NBT pictures `eva_splash_*.png`, from the folder `opt/car/data/eva/images` of the NBT software. The tests find them with `CIC_NBT`.
+- Python 3 on Windows or Linux
 
 ## Task 1: PC pack builder
 `pc/` Python tool (runs on Windows and Linux): from the user's FS0.IMG and a picture (PNG, any size) build a "pack":
@@ -45,9 +45,9 @@ a failure. All device paths overridable so tests run against a fake 128 MB flash
 Tests: happy path, wrong unit, wrong pack, no space, write failure injected at every step (flash always ends either
 original or recovery-armed, never "normal boot with a broken splash"), restore.
 
-## Task 3: CFW app, stick installer, emulator run
-CFW app (SDK from C:\ti\work\cfw) with a menu that lists packs, shows which is active, applies one after an explicit
-confirmation, and restores stock. A build script produces the USB stick tree (CFW + app + the user's packs).
+## Task 3: stick menu, emulator run
+A menu on the stick, started by the unit's script launcher and built from instmenu, that lists packs, shows which is active, applies one after an
+explicit confirmation, and restores stock. A build script produces the USB stick tree (menu + flasher + the user's packs).
 Run it in the emulator against a fake flash (the emulator has no /dev/fs0*; never add one that could reach a real unit).
 Also prove in the emulator that the CIC's own layermanager displays a patched splash PNG (splashScreen= in its cfg).
 Save screenshots to docs/images.

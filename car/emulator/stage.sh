@@ -2,21 +2,29 @@
 # Turns a finished stick tree into a copy for the emulator that works on a fake flash made of ordinary files. Linux/WSL, Docker.
 #   SDK=/path/to/qnx632-sdk sh stage.sh STICK OUT
 # OUT/stick goes to /mnt/hbuser/stick of the emulated unit (link /fs/usb0 to it), OUT/fakeflash to /mnt/hbuser/fakeflash.
-# Never put OUT on a real stick. The app in it only knows /mnt/hbuser/fakeflash, but flash.sh itself does not: copie_scr.sh would run it
-# on the real /dev/fs0 in the recovery system, so it is left out.
+# In the copy every script points to /mnt/hbuser/fakeflash. Never put OUT on a real stick all the same.
+# copie_scr.plain.sh is the same as copie_scr.sh, to be started by hand: ksh /fs/usb0/copie_scr.plain.sh /fs/usb0
 set -eu
 here=$(cd "$(dirname "$0")" && pwd)
 stick=$1 out=$2
 [ ! -e "$out" ] || { echo "$out exists"; exit 1; }
 mkdir -p "$out/fakeflash/tools"
 cp -r "$stick" "$out/stick"
-rm "$out/stick/copie_scr.sh"
 
-run=$out/stick/plugins/bootscreen/run.sh
 f=/mnt/hbuser/fakeflash
-sed -i "s|^    unset BOOT_.*|    BOOT_DEV=$f/fs0 BOOT_TOOLS=$f/tools; export BOOT_DEV BOOT_TOOLS     # EMULATOR ONLY|" "$run"
-grep -q 'EMULATOR ONLY' "$run"
-sed -i 's/^name=.*/name=Boot screen EMULATOR/; s/^version=.*/&-emulator/' "$out/stick/plugins/bootscreen/plugin.ini"
+fake() {
+    sed "s|^\( *\)unset BOOT_.*|\1BOOT_DEV=$f/fs0 BOOT_TOOLS=$f/tools; export BOOT_DEV BOOT_TOOLS     # EMULATOR ONLY|; s|/dev/fs0|$f/fs0|g" "$1"
+}
+fake "$here/../stick/run.sh" > "$out/stick/BOOTSCREEN/run.sh"
+fake "$here/../stick/stick.sh" > "$out/stick/copie_scr.plain.sh"
+fake "$here/../flash.sh" > "$out/stick/BOOTSCREEN/flash.sh"
+for x in BOOTSCREEN/run.sh copie_scr.plain.sh; do
+    grep -q 'EMULATOR ONLY' "$out/stick/$x"
+done
+if grep -l '/dev/fs0' "$out/stick/copie_scr.plain.sh" "$out/stick/BOOTSCREEN"/*.sh; then exit 1; fi
+(cd "$here/../../pc" && python3 -c '
+import sys, build_stick
+sys.stdout.buffer.write(build_stick.transform(sys.stdin.buffer.read()))') < "$out/stick/copie_scr.plain.sh" > "$out/stick/copie_scr.sh"
 
 p=$stick/packs
 d=$out/fakeflash
