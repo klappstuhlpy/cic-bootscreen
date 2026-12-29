@@ -396,8 +396,8 @@ static void confirm_page(void)
         line(TONE_BAD, "A TEST that was never run on a car. Is the charger on?");
         line(TONE_TEXT, "It clears the FPGA tag, not the picture");
         line(TONE_TEXT, "Next start: the recovery system. There is no menu in it");
-        line(TONE_TEXT, "Then insert this stick (again). It should write the original");
-        line(TONE_TEXT, "picture back and restart the unit (untested)");
+        line(TONE_TEXT, "Then insert this stick (again). It should end recovery mode");
+        line(TONE_TEXT, "and restart the unit. The picture is not written (untested)");
         line(TONE_BAD, "Telnet and E-Sys ready, if it does not?");
         yes = "YES, switch recovery mode on";
         break;
