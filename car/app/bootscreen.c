@@ -429,16 +429,16 @@ static void confirm_rows(Rows *out)
     if (app.cmd == CMD_ARM) {
         info(out, "TEST, never run on a car. Charger on?");
         info(out, "Next start: recovery system, no menu");
-        info(out, "This stick should then write the");
-        info(out, "original back by itself (untested)");
-        info(out, "Telnet or E-Sys ready, if it does not?");
+        info(out, "Then (re)insert this stick. It should");
+        info(out, "write the original back (untested)");
+        info(out, "Telnet and E-Sys ready, if it does not?");
     } else {
         snprintf(text, sizeof text, "Write: %s", strcmp(app.name, "stock") ? app.name : "the original picture");
         info(out, text);
         info(out, "Untested on hardware. Charger on?");
         info(out, "Wait for the result, do not switch off");
-        info(out, "If power fails, this stick should write");
-        info(out, "the original back by itself (untested)");
+        info(out, "Power failed? Start, (re)insert stick:");
+        info(out, "it should restore the original");
     }
     /* A second press without turning the knob must not hit YES. The HMI keeps the cursor on the row number that was pressed, or puts it
      * on the last row if the new list is shorter: so YES never has that number and is never the last one. */

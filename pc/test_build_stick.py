@@ -14,6 +14,7 @@ from pathlib import Path
 import build_stick
 
 KSH = os.environ.get('KSH_BIN') or shutil.which('mksh')
+FPGA = (b'.HDG' + bytes(range(1, 253)) * 1041)[:0x40000]
 INSTALLER = b'#!/bin/ksh\n: "CFW installer 1.2.3"\necho installer >> "$T/calls"\n'
 
 
@@ -84,7 +85,7 @@ class Stick(unittest.TestCase):
         with self.assertRaises(SystemExit):
             build_stick.check_packs(self.t / 'packs')
 
-    def run_stick(self, recovery, check, apply=0, files=None, pull=False):
+    def run_stick(self, recovery, check, apply=0, files=None, pull=False, fpga=None):
         """the finished script with its paths moved into the temporary folder; what it called"""
         t = self.t
         shutil.rmtree(t / 'out', ignore_errors=True)
@@ -95,6 +96,8 @@ class Stick(unittest.TestCase):
             (root / folder).mkdir(parents=True)
         (root / 'fs').mkdir()
         (t / 'out').rename(root / 'mnt/umass00100t12')
+        if not recovery:
+            (root / 'fs/usb0').symlink_to(root / 'mnt/umass00100t12')
         stick = root / 'mnt/umass00100t12'
         (stick / 'plugins/bootscreen/flash.sh').write_text(
             'echo "$2 $3 $4 ${BOOT_DEV:-}" >> "$T/calls"; [ $2 = check ] || exit %d\n%s\nexit %d\n'
@@ -104,8 +107,12 @@ class Stick(unittest.TestCase):
             (root / 'usr/HBproject/Bootloader').touch()
         for name, text in (files or {}).items():
             (root / name).write_text(text)
+        if fpga is not None:                                                        # the start of the flash, and of the backup
+            (stick / 'packs/unit/fs0p0-head.bin').write_bytes(b'p' * 0x40000)
+            (stick / 'packs/stock/fpga.bin').write_bytes(FPGA)
+            (root / 'dev/fs0').write_bytes(b'p' * 0x40000 + fpga + b'behind it')
         script = flip((stick / 'copie_scr.sh').read_bytes()).decode()
-        for path in ('/usr/HBproject/', '/fs/usb', '/mnt/umass', '/mnt/hbuser', '/dev/shmem/', '/tmp/bootscreen'):
+        for path in ('/usr/HBproject/', '/fs/usb', '/mnt/umass', '/mnt/hbuser', '/dev/shmem/', '/dev/fs0', '/tmp/bootscreen'):
             self.assertIn(path, script)
             script = script.replace(path, f'{root}{path}')
         script = script.replace('PATH=/bin:', f'PATH={t}/bin:/bin:').replace('/bin/ksh ', KSH + ' ')
@@ -117,6 +124,8 @@ class Stick(unittest.TestCase):
         subprocess.run([KSH, t / 'script'], env={'T': str(t), 'PATH': f'{t}/bin:/usr/bin:/bin', 'BOOT_DEV': 'bad'}, timeout=60)
         log = stick / 'recovery.txt'
         self.log = log.read_text() if log.exists() else ''
+        log = root / 'fs/usb0/installer.txt'
+        self.why = log.read_text() if log.exists() else ''
         shutil.rmtree(t / 'pulled', ignore_errors=True)
         return [line.strip() for line in (t / 'calls').read_text().splitlines()]
 
@@ -129,7 +138,15 @@ class Stick(unittest.TestCase):
         state = 'dev/shmem/bootscreen.state'
         for files in ({'dev/shmem/bootscreen.lock': ''}, {'mnt/hbuser/bootscreen/writing': ''}, {state: 'RUN 5 apply x\nBEFORE 0\n'}):
             self.assertEqual(self.run_stick(False, 0, files=files), [], files)
-        self.assertEqual(self.run_stick(False, 0, files={state: 'RUN 5 check x\nBEFORE 0\nEND 0\n'}), ['installer'])
+            self.assertEqual(self.why.count('\n'), 1, files)
+            self.assertIn('not installed: ', self.why)
+        # nor while a warning shows: broken picture, no result, refused (5) after an earlier warning
+        for before, end, runs in ((0, '0', 1), (4, '0', 1), (0, '1', 1), (0, '2', 1), (0, '3', 1), (0, '5', 1),
+                                  (0, '4', 0), (0, '6', 0), (0, '137', 0), (0, '255', 0), (3, '5', 0), (4, '5', 0), (5, '5', 0),
+                                  (255, '5', 0), ('', '5', 0), (0, '', 0)):
+            text = f'RUN 5 apply x\nBEFORE {before}\nREFUSED: why\nEND {end}\n'
+            self.assertEqual(self.run_stick(False, 0, files={state: text}), ['installer'] * runs, text)
+            self.assertEqual(bool(self.why), not runs, text)
         done = ['check', 'apply stock yes', 'sysreboot']
         self.assertEqual(self.run_stick(True, 3), done)
         for text in ('hard disk: there', 'check: 3', 'apply stock: 0', 'restarting'):
@@ -137,6 +154,12 @@ class Stick(unittest.TestCase):
         self.assertEqual(self.run_stick(True, 3, apply=3), ['check', 'apply stock yes'])
         self.assertIn('apply stock: 3', self.log)
         self.assertEqual(self.run_stick(True, 3, pull=True), done)                  # the log cannot be written any more
+        # BMW's own programming has begun: exactly the first 4 bytes of the FPGA sector are 0
+        self.assertEqual(self.run_stick(True, 3, fpga=bytes(4) + FPGA[4:]), ['check'])
+        self.assertIn('Nothing was written', self.log)
+        for fpga in (b'\xff' * 0x40000, bytes(5) + FPGA[5:], bytes(3) + FPGA[3:], bytes(4) + FPGA[4:-1] + b'x', b'\xff' * 4 + FPGA[4:],
+                     FPGA[:9] + b'\xff' * (0x40000 - 9), FPGA):
+            self.assertEqual(self.run_stick(True, 3, fpga=fpga), done)
         for code in (0, 1, 4, 5):                                                   # not in recovery mode, or not known: hands off
             self.assertEqual(self.run_stick(True, code), ['check'])
             self.assertIn(f'check: {code}', self.log)

@@ -33,7 +33,8 @@ stick may be pulled after the first erase, nothing else is read from it then.
    The picture must be stock, one of the packs on the stick, or one that this script wrote (copies on the hard disk). Otherwise it refuses.
 3. Saves the good set on the hard disk, if it came from the stick, and copies of the picture in the flash (`last.bin`) and of the
    one to write (`next.*` and `next2.*`, two pairs).
-4. Erases the FPGA sector 0x40000-0x7ffff and compares that it is empty. A start now leads to the recovery system.
+4. Erases the FPGA sector 0x40000-0x7ffff and compares that it is empty. A start now leads to the recovery system. Always the whole sector, never
+   only its header: BMW's recovery system would repair a header by itself (research-flash.md, section 4).
 5. Makes the file `writing` (removed at every good end, and when a later run finds a complete picture and a good FPGA sector).
    Erases and writes 0x680000-0x73ffff, compares. Three tries, then the original picture, three tries.
 6. Only if step 5 compared equal: erases and writes the FPGA sector, compares everything again from 0 to 0x73ffff.
@@ -97,7 +98,8 @@ driver options of the recovery system were run. The hard disk was replaced by RA
   command, and a script of the unit erases the FPGA sector with plain `flashit`. A protected FPGA sector would end with exit code 2
   before anything has changed. Protected picture sectors, with stock in the flash: also 2, after the FPGA sector is written back.
 - That a **partly** written or erased FPGA sector always makes the FPGA load fail: it follows from the load check in the IPL, not tested.
-  BMW's own programming has the same window.
+  If it is wrong, a power loss at that moment can brick the unit. BMW's own programming has a similar window when it writes the sector back.
+- That E-Sys can repair a unit that was left in recovery mode. It must also program the FPGA unit, see research-flash.md, section 4.
 - If the last comparison finds a broken picture, the FPGA sector then cannot be erased three times, and the original picture cannot be written
   three times either, nothing protects the next start (exit code 4). A power loss during that repair is not protected either.
 - Whether the unit goes to sleep or is reset by the IOC during a long run. Charger on, ignition on.

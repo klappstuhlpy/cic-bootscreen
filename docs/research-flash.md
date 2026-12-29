@@ -120,7 +120,7 @@ What the emergency system contains (PROVEN, unpacked):
 - Network with static 160.48.199.99 on en1 if coded so, USB-Ethernet with the same address, and `telnetd`.
 
 So recovery by E-Sys, by USB stick, or by telnet is plausible. **None of the three has been tested on this car** (INFERRED).
-BMW's own programming uses this same system, so E-Sys is the best supported of them.
+BMW's own programming uses this same system. But E-Sys must then also program the FPGA unit, see section 4.
 
 ## 4. Writing flash on a running unit
 
@@ -149,19 +149,33 @@ Execution from flash:
 - EFS_RO and HBpersistence are read through the driver, which serializes access. A sector erase can delay them (INFERRED).
 - So erasing sectors in p2 should not crash the running system (INFERRED). Sector 0x700000 ends exactly where the root ImageFS begins, so an address error of one sector would hit it.
 
-How BMW does it (PROVEN, strings and code of `Bootloader`, `0x80f0ff8`):
+How BMW does it (code of `Bootloader` in the emergency image, corrected 2026-12-29; an earlier version said that it erases the sector):
 
-1. Before the first erase it erases **0x40000, length 0x40000**: the first sector of the main FPGA image ("modifying FPGA").
-2. From then on every reset leads to the emergency system.
-3. It then erases, writes and verifies the parts. A script in fs0p3 does the same trick: `erase_FPGA`: `flashit -a 0x00040000 -e 0x000C0000`.
-4. The FPGA image must be written back before the normal system can start. That this is BMW's last step is INFERRED.
+1. Before the first erase ("modifying FPGA", `0x80f107c`-`0x80f10ba`) it queues a command for address **0x40000 with 4 bytes of data, all zero**
+   (PROVEN). That it is a plain write without an erase is INFERRED: the command has another type (0) than the erase after it (1), and the way back
+   in step 4 needs the rest of the sector. So only `.HDG` is gone.
+2. From then on every reset leads to the emergency system: the IPL finds no `.HDG` there (INFERRED).
+3. It then erases, writes and verifies the parts.
+4. The way back, `0x8107590` ("Try to restore FPGA", PROVEN): read the sector, put `.HDG` over the first 4 bytes **of what was read**, erase, write. If
+   byte 4 is 0xff it gives up: "FPGA Erase, no restore Possible". If the first byte is already `.`, it does nothing. One of its
+   two callers waits first (argument 5000). When each of them runs is UNKNOWN.
+
+A script in fs0p3 does erase: `erase_FPGA`: `flashit -a 0x00040000 -e 0x000C0000`.
+
+What follows for this project (INFERRED, not tested):
+
+- **After our full erase BMW's code cannot restore the FPGA sector.** An E-Sys run that does not program the FPGA software unit may finish and
+  leave the unit in the emergency system. So E-Sys has to program that unit too, not only the ones that differ.
+- **We erase the whole sector and never only invalidate the header.** With the rest intact BMW's code could put `.HDG` back by itself. The next
+  start would then be the normal one, with a half written picture: the brick case.
+- "First 4 bytes zero, rest intact" is BMW's programming, not an unfinished run of ours. `car/stick/recovery.sh` leaves the flash alone then.
 
 BMW therefore does not write p2 from the normal system. The PSdZ archive was not needed and not opened, so the tester's exact order is UNKNOWN.
 
 ## 5. Verdict
 
 It can be done from a script on the running unit, with a remaining risk. It is **not** safe to just write the splash sectors:
-a power loss in that moment leaves the state without fallback. The emergency path must be armed first, the way BMW does it.
+a power loss in that moment leaves the state without fallback. The emergency path must be armed first, as BMW does, but with a full erase (section 4).
 
 Order:
 
@@ -179,13 +193,15 @@ If the new stream is longer than the old one, the header sector changes as well.
 
 Before the first write on the car:
 
-- **Test the recovery first.** Prove that a stick works in the emergency system. The honest test needs step 4 and step 6 alone, without touching p2. Its risk is being left in the emergency system, with E-Sys as the way back.
+- **Test the recovery first.** Prove that a stick works in the emergency system. The honest test needs step 4 and step 6 alone, without touching p2. Its risk is an emergency system that does not start: then only the serial console or a chip programmer is left. If it starts, telnet or E-Sys with the FPGA unit may be a way back (untested).
 - A charger on the car, and the unit kept awake. If the IOC cuts power or resets during the write: covered by the armed state.
 - `CLAUDE.md` rule H1 of the emulator repo forbids any `/dev/fs0*` write. The user must lift it explicitly for this.
 
 ## 6. Open points
 
 - The emergency system has never been started on this car. USB script, telnet and E-Sys there are untested.
+- Every start of it runs `boot_BL.sh`: that deletes `/mnt/logistics/20101800.bst`, renames seven others (for example `20300000.bst` to
+  `21300000.bst`) and deletes `/mnt/hbdata/IBA/swe1/*.zip` (PROVEN, script).
 - What a unit does with broken compressed data (hang or reboot loop).
 - Whether a reset by the IOC can happen while the driver is erasing.
 - (Answered in flasher.md: `flashit` compares by itself and ends with 1 on an error.) The tool still compares by itself with `cmp`.

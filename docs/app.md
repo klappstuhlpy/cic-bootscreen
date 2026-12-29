@@ -24,6 +24,7 @@ CFW is under the PolyForm Noncommercial License 1.0.0; its licence and notice ar
 |---|---|
 | `copie_scr.sh` | started by the unit: our part for the recovery system (`car/stick/recovery.sh`), then CFW's installer |
 | `CFW/` | CFW release, unchanged |
+| `installer.txt` | only if CFW's installer was not started: the reason, one line each time |
 | `plugins/bootscreen/` | the app, `run.sh`, `flash.sh` |
 | `packs/` | output of `pc/bootpack.py`, not more than 28 pictures |
 
@@ -33,9 +34,10 @@ CFW is under the PolyForm Noncommercial License 1.0.0; its licence and notice ar
 2. Insert the stick when the unit is fully started. CFW installs itself and the app and restarts the unit once.
 3. **Settings > Boot screen**, with the stick inserted. It reads the flash first (minutes) and shows the picture in it. Nothing starts before
    the page is opened for the first time after a start.
-4. `Recovery test` first, once, **with another way in ready: telnet to the recovery system, or E-Sys with the firmware**. It is untested that the
-   unit starts the recovery system and that the stick works there. The test erases the FPGA sector and leaves the unit in recovery mode.
-   Then restart the unit, insert the stick, wait. **Only if the original is written and the unit starts normally again, the test is
+4. `Recovery test` first, once, **with other ways in ready: telnet, and E-Sys with the firmware including the FPGA unit** (README, Risk). It is untested
+   that the unit starts the recovery system and that the stick works there. If it does not start, only the serial console or a chip
+   programmer is left, also untested. The test erases the FPGA sector and leaves the unit in recovery mode.
+   Then restart the unit, insert the stick (if it is still in: pull it and insert it again), wait. **Only if the original is written and the unit starts normally again, the test is
    passed.** `Restore the original picture` in the app also ends recovery mode, but proves nothing about a later interruption. The test
    always ends with the original picture.
 5. `Choose a picture`, a picture, then `YES, write it now`. The same for `Restore the original picture`; that works without the stick after
@@ -49,7 +51,11 @@ power failure: see "In the recovery system". The flasher runs with a lower prior
 While it runs the page has no rows that do anything, `run.sh` refuses a second run, and so does the lock of `flash.sh`.
 
 CFW's installer restarts the unit when it has changed something. The script on **this** stick therefore does not start it while the flasher
-runs, after the flasher was killed, and as long as a half written picture is known (`/mnt/hbuser/bootscreen/writing`, exit code 4).
+runs, after the flasher was killed, as long as a half written picture is known (`/mnt/hbuser/bootscreen/writing`), and while the last
+result is a warning: exit code 4, 5 after an earlier warning, or an unknown one. It writes the reason to `installer.txt` on the stick.
+After 3 the installer does run: a restart then is what the page asks for. So do not insert a newly built stick while a warning shows.
+`writing` can be left over after a repair with E-Sys: delete it over telnet. `Read the flash again` also removes it, if the
+picture is complete and known.
 The other way round, nothing is written while the installer runs. A CFW stick without our part, and `Settings > CFW`, know nothing of
 this: do not use them while the page or the message line warns.
 
@@ -64,7 +70,7 @@ HmiMain build that CFW knows (1123S does). After a change of the page the HMI ca
 | ![recovery mode](images/app-recovery-mode.png) | ![refused after the flasher was killed](images/app-refused.png) |
 | ![recovery test](images/app-recovery-test.png) | |
 
-Screenshots of the emulator with the fake flash described below.
+Screenshots of the emulator with the fake flash described below. The help texts on the two confirmation pages were changed a little after that.
 
 ## What the page says
 
@@ -84,7 +90,7 @@ Below that is the reason, in the words of `flash.sh`. After 4 or no result only 
 A warning (3, 4, 5, no result) stays on the page and in the message line until a run ends with 0, 1 or 2. Another 5 does not end it, nor does
 opening the app again; `run.sh` keeps it in `/dev/shmem/bootscreen.state`. Only removing the app takes the message line away.
 If the flasher was killed, its lock stays and every further run is refused (5) until the lock file is deleted by hand
-(telnet: `/dev/shmem/bootscreen.lock`) or the unit restarts. The app does not delete it: it cannot know that no part still writes.
+(telnet: `/dev/shmem/bootscreen.lock`, only if `pidin arg` shows no `flashit` and no `flash.sh`) or the unit restarts. The app does not delete it: it cannot know that no part still writes.
 If it was killed while writing, do not restart: delete the lock, then restore. Without telnet only a restart is left, then
 the way of the next section, which is untested. If nothing but reading was started since the unit was
 switched on, a restart is no new risk: the unit has already started once with what is in the flash.
@@ -93,15 +99,18 @@ switched on, a restart is no new risk: the unit has already started once with wh
 
 **Untested on hardware**: neither that the unit starts the script there, nor where it mounts the stick.
 
-There is no menu. Insert the same stick after the start and wait: if `flash.sh check` says "recovery mode" (3), the stick should write the
+There is no menu. Insert the same stick after the start and wait. A stick that is already inserted at the start is not run (so says CFW's
+installer), so after a power failure pull it and insert it again. What happens then: if `flash.sh check` says "recovery mode" (3), the stick should write the
 **original** picture back, switch recovery mode off and restart the unit. In every other state it does nothing, and it never starts
 CFW's installer there. This needs no further confirmation, the app says so before every write.
 Result: `recovery.txt` (each step, added at the end) and `packs/report.txt` on the stick. No `recovery.txt` = the script did not start or did not
-find the stick.
+find the stick. Then only telnet is left, `flash.sh` by hand as in the README, or E-Sys with the FPGA unit. Do not cut the power before the unit
+restarts by itself or `recovery.txt` shows the result.
 
-**Never have this stick inserted while E-Sys programs the unit.** BMW's programming uses the same recovery system and also erases the FPGA
-sector first. The script cannot tell that from an interrupted write of its own: it would write to the flash and restart the unit in the
-middle of the programming. Once inserted: wait for the result, or remove the stick **and restart the unit** before you use E-Sys.
+**Never have this stick inserted while E-Sys programs the unit.** BMW's programming uses the same recovery system, and the script
+could write to the flash and restart the unit in the middle of it. The script does nothing if only the first 4 bytes of the FPGA sector are zero and the
+rest is intact, because that is how BMW's programming marks it (inferred, research-flash.md section 4). It does not recognise any later
+moment of the programming for sure. Once inserted: wait for the result, or remove the stick **and restart the unit** before you use E-Sys.
 
 ## Remove the app
 
@@ -131,6 +140,7 @@ Emulator = the car's own HmiMain, `layermanager`, `ksh` and `cmp` (1123S Build 4
 | The part for the recovery system finds the stick, restores, restarts | emulator, normal system with a marker file, fake flash half written by a killed run |
 | The warning stays after a flasher killed while writing and a refused new run (5); nothing is written while the installer runs | emulator, fake flash; `test_app.py` |
 | The stick script does not start CFW's installer: lock, `writing`, run without end | emulator, decoded script; `pc/test_build_stick.py` |
+| The same after exit codes 4, 255, and 5 after a warning; the recovery part does nothing if only the 4 bytes are zero | `recovery.sh` with the car's `ksh` and `cmp` in the emulator, made-up flash files; `pc/test_build_stick.py` |
 | CFW's version comparison accepts the build numbers | emulator, CFW's function `newer` alone |
 | Every exit code, unknown codes, killed flasher, second start, app closed and opened, damaged state file, double press, warnings that stay, installer running | `car/app/test_app.py`: real `bootscreen.c` and `run.sh`, fake `flash.sh` |
 | `layermanager` draws `splash_wide.png` of all 25 NBT packs and stock, every pixel equal | emulator, `cic test splash` of bmw-cic-emulator (commit 2797bf7) |

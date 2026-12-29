@@ -38,7 +38,7 @@ BEFORE ${before:-0}"
     # CFW's installer may restart the unit when it is done. It writes its pid first and then looks at our file, we do it the other way
     # round. ponytail: a new process with the pid of an ended installer blocks writing until the next start.
     if [ "$2" != check ] && [ -f $INSTALLER ] && read -r pid < $INSTALLER && kill -0 "$pid" 2>/dev/null; then
-        echo "REFUSED: the CFW installer is running. It may restart the unit. Try again later"
+        echo "REFUSED: the CFW installer is running. Try later. If it surely is not, delete $INSTALLER"
         [ "$before" = 0 ] && echo "END 1" || echo "END 5"
         exit 0
     fi

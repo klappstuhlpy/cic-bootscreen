@@ -5,8 +5,10 @@ cic-bootscreen is distributed under the PolyForm Noncommercial License 1.0.0
 
 CIC Plugin Framework (CFW), https://github.com/josemalm32/cic-plugin-framework
   The app is built with the headers of CFW and runs in it. pc/build_stick.py puts
-  CFW's own release on the USB stick, with its license and notice. CFW itself is
-  not in this repository. License: PolyForm Noncommercial License 1.0.0.
+  CFW's own release on the USB stick, with its license and notice. CFW's installer
+  script copie_scr.sh is changed there: our part for the recovery system
+  (car/stick/recovery.sh) is put in front of it. CFW itself is not in this
+  repository. License: PolyForm Noncommercial License 1.0.0.
 
 Required Notice: Copyright (c) 2026 josemalm32 (https://github.com/josemalm32)
 
