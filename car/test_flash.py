@@ -622,6 +622,16 @@ class Flash(unittest.TestCase):
         self.poke(0x100000, bytes([self.img[0x100000] ^ 1]))    # not this unit, but the comparison ends before it
         self.refused('apply', 'one', 'yes', fault='cmpdev:1-99:eof', text='not the one')
 
+    def test_marker_cannot_be_created(self):
+        """nor the report: the FPGA sector is already empty then, so the script must go on"""
+        for name in ('writing', 'report.txt'):
+            for target in ('one', 'stock'):
+                with self.subTest(name=name, target=target):
+                    self.reset('two')
+                    os.makedirs(self.dir + '/hdd/' + name)
+                    self.assertEqual(self.run_sh('apply', target, 'yes'), 0, self.out)
+                    self.assertEqual(self.starts(), target)
+
     def test_stick_pulled(self):
         """after the first erase nothing is needed from the stick"""
         with open(self.tools + '/flashit') as f:

@@ -78,6 +78,7 @@ in_fpga() { [ "$1" -ge $FPGA1 ] && [ "$1" -le $FPGA2 ]; }
 # rest_equal POSITION < CONTENT: is there no difference outside the FPGA sector before POSITION? The content must have a wrong byte at
 # POSITION: that difference must be seen, otherwise the comparison has ended too early.
 rest_equal() {
+    say "Comparing, please wait."
     cmp -l - "$DEV" 2>/dev/null | {
         while read p rest; do in_fpga "$p" || break; done
         [ "$p" = $1 ]
@@ -296,6 +297,7 @@ find_active() {
 keep_pictures() {
     if [ $STATE = intact ] && [ "$ACTIVE" != stock ]; then
         same "$CUR" "$W/last.bin" || { cp "$CUR" "$W/last.bin" && same "$CUR" "$W/last.bin"; } || refuse "cannot write to $W (disk full?)"
+        sync 2>/dev/null                        # last must be on the disk before next changes
         CUR=$W/last.bin                         # it may have been next.bin, which now changes
     fi
     [ $CMD = apply ] || return
@@ -339,6 +341,7 @@ main() {
     if [ $STATE = intact ]; then
         if find_active; then
             rm -f "$W/writing"                  # a complete picture: that run was finished except for this
+            sync 2>/dev/null                    # not in the recovery system
             say "Picture: $ACTIVE"
         elif half_written; then
             STATE=broken
@@ -412,7 +415,8 @@ Put the stick with all packs in, also the one that was in the flash."
 
     # From here until a good end the picture sectors may be half written. If the file cannot be made, only a later run lacks this knowledge.
     WRITING=yes
-    : > "$W/writing"
+    # In a subshell: a redirection that fails on ":" ends the shell.
+    ( : > "$W/writing" ) 2>/dev/null
     sync 2>/dev/null
     # Also if the picture sectors look right already: a write that was cut off can look complete.
     say "Writing the picture."
