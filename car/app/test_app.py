@@ -62,7 +62,8 @@ class App(unittest.TestCase):
         with open(HERE + '/run.sh') as f:
             script = f.read()
         self.assertIn('STATE=/dev/shmem/bootscreen.state\n', script)
-        self.write('run.sh', script.replace('/dev/shmem/bootscreen.state', self.state).replace('/bin/ksh "', KSH + ' "'))
+        self.assertIn('INSTALLER=/dev/shmem/bootscreen.installer ', script)
+        self.write('run.sh', script.replace('/dev/shmem/bootscreen.', d + '/').replace('/bin/ksh "', KSH + ' "'))
         self.write('flash.sh', FLASH)
         self.plan('echo "Picture: stock"; exit 0')
         subprocess.run(['gcc', '-std=gnu89', '-Wall', '-Wextra', '-Werror', '-Wno-format-truncation', '-Wno-stringop-truncation',
@@ -123,7 +124,7 @@ class App(unittest.TestCase):
 
     def press(self, what):
         rows = self.wait(what)
-        n = next(i for i, r in enumerate(rows) if what in r)
+        n = max(i for i, r in enumerate(rows) if what in r)                            # the texts above can have the same words
         self.module.select(self.me, n)
         return n
 
@@ -169,6 +170,8 @@ class App(unittest.TestCase):
         self.ready()
         for code, (first, second) in expect.items():
             with self.subTest(code):
+                self.run_to('exit 0', 'DONE')                                      # ends the warning of the code before
+                self.assertEqual(self.notices[-1], '')
                 self.plan(f'echo "FAILED: reason {code}"; echo "**"; echo "more"; exit {code}')
                 self.press('Restore')
                 self.press('YES')
@@ -179,9 +182,81 @@ class App(unittest.TestCase):
                     self.assertIn(f'FAILED: reason {code}', rows)
                 self.assertEqual(good in rows, code in (1, 2))
                 self.assertEqual('Choose a picture' in rows, code < 4 or code == 5)
+                self.assertEqual('DO NOT SWITCH OFF OR RESTART' in rows or 'Do not switch off. Read the flash again' in rows, code > 3)
                 fixed = {3: 'Boot picture: RECOVERY MODE IS ON', 4: 'Boot picture: DO NOT SWITCH OFF'}
                 time.sleep(0.05)
-                self.assertEqual(self.notices[-1], fixed.get(code, fixed[4] if code > 5 else ''))
+                self.assertEqual(self.notices[-1], fixed.get(code, fixed[4] if code > 4 else ''))
+
+    def run_to(self, plan, what):
+        self.plan(plan)
+        self.press('Restore')
+        self.press('YES')
+        rows = self.wait(what)
+        time.sleep(0.05)
+        return rows
+
+    def refused(self):
+        """Read the flash again, refused with 5 (the lock of a killed flasher)"""
+        self.plan('echo "REFUSED: already running"; exit 5')
+        self.press('Read the flash again')
+        rows = self.wait('REFUSED: already running')
+        time.sleep(0.05)
+        return rows
+
+    def test_warning_stays(self):
+        """5 and a run that goes on do not end the warning of 3, 4 or a killed flasher; 0, 1, 2 do. Also after the app was opened again."""
+        off, on = 'Boot picture: DO NOT SWITCH OFF', 'Boot picture: RECOVERY MODE IS ON'
+        self.ready()
+        self.plan('echo "Writing the picture."; sleep 30')
+        self.write_picture()
+        self.wait('Writing the picture.')
+        os.kill(self.pids[-1], signal.SIGKILL)
+        self.wait('NO RESULT')
+        for before in ('killed', 4, 3):
+            with self.subTest(before):
+                if before != 'killed':
+                    self.run_to(f'exit {before}', {4: 'Broken picture', 3: 'RECOVERY MODE IS ON'}[before])
+                for again in range(3):
+                    rows = self.refused()
+                    self.assertEqual('DO NOT SWITCH OFF OR RESTART' in rows, before != 3)
+                    self.assertEqual('REFUSED. RECOVERY MODE IS STILL ON' in rows, before == 3)
+                    self.assertEqual('Choose a picture' in rows, before == 3)
+                    self.assertEqual(self.notices[-1], on if before == 3 else off)
+                    if again == 1:
+                        self.close()
+                        self.assertEqual(self.notices[-1], '')                     # nobody could remove it later
+                        self.open()
+                        self.assertEqual(self.wait('REFUSED: already running'), rows)
+                self.notices.clear()
+                self.plan('sleep 0.3; echo "Picture: stock"; exit 0')
+                self.press('Read the flash again')
+                self.wait('RECOVERY MODE IS ON' if before == 3 else 'DO NOT SWITCH OFF OR RESTART')
+                self.wait('Picture now: stock')
+                time.sleep(0.05)
+                self.assertEqual(self.notices, [''])                               # stayed during the run, then went
+        for code in (1, 2):
+            self.run_to('exit 4', 'Broken picture')
+            self.run_to(f'exit {code}', 'The unit starts normally')
+            self.assertEqual(self.notices[-1], '')
+
+    def test_installer_running(self):
+        """CFW's installer on the stick may restart the unit: nothing is written while it runs"""
+        self.ready()
+        self.write('installer', f'{os.getpid()}\n')
+        self.press('Restore')
+        self.press('YES')
+        self.assertIn('The unit starts normally', self.wait('REFUSED'))
+        self.press('Read the flash again')                                         # only reads
+        self.wait('Picture now: stock')
+        self.assertEqual([c.split()[1] for c in self.calls()], ['check|', 'check|'])
+        self.write('installer', '999999999\n')
+        self.run_to('exit 0', 'DONE')
+
+    def test_pid_used_again(self):
+        self.write('state', f'RUN {os.getpid()} apply nbt-m\nBEFORE 0\nOK: written\nEND 0\n')
+        self.open()
+        self.wait('DONE')
+        self.run_to('exit 0', 'Picture now: stock')
 
     def test_killed_is_never_success(self):
         self.ready()
@@ -243,7 +318,7 @@ class App(unittest.TestCase):
         self.press('YES')
         rows = self.wait('RECOVERY MODE IS ON')
         self.assertEqual(self.calls()[1:], [f'{self.d}/packs arm yes|'])
-        self.assertNotIn('Recovery test (keeps the picture)', rows)
+        self.assertNotIn('Recovery test (ends with the original)', rows)
 
     def test_no_stick(self):
         shutil.move(self.d + '/packs', self.d + '/away')

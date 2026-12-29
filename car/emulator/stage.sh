@@ -2,13 +2,15 @@
 # Turns a finished stick tree into a copy for the emulator that works on a fake flash made of ordinary files. Linux/WSL, Docker.
 #   SDK=/path/to/qnx632-sdk sh stage.sh STICK OUT
 # OUT/stick goes to /mnt/hbuser/stick of the emulated unit (link /fs/usb0 to it), OUT/fakeflash to /mnt/hbuser/fakeflash.
-# Never put OUT on a real stick. It would not harm: its app only knows /mnt/hbuser/fakeflash, which a real unit does not have.
+# Never put OUT on a real stick. The app in it only knows /mnt/hbuser/fakeflash, but flash.sh itself does not: copie_scr.sh would run it
+# on the real /dev/fs0 in the recovery system, so it is left out.
 set -eu
 here=$(cd "$(dirname "$0")" && pwd)
 stick=$1 out=$2
 [ ! -e "$out" ] || { echo "$out exists"; exit 1; }
 mkdir -p "$out/fakeflash/tools"
 cp -r "$stick" "$out/stick"
+rm "$out/stick/copie_scr.sh"
 
 run=$out/stick/plugins/bootscreen/run.sh
 f=/mnt/hbuser/fakeflash

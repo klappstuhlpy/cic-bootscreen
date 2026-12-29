@@ -9,6 +9,7 @@ import argparse
 import re
 import shutil
 import sys
+import time
 import zipfile
 from pathlib import Path
 
@@ -41,25 +42,46 @@ def check_packs(packs):
     return names
 
 
+def check_version(cfw, installer):
+    checkout = re.search(r'#define CF_VERSION_TEXT "CFW ([^"]+)"', (cfw / 'src/runtime/runtime.c').read_text(encoding='utf-8'))
+    release = re.search(rb'"CFW installer ([^"]+)"', installer)
+    if not checkout or not release or checkout[1] != release[1].decode():
+        raise SystemExit(f'CFW versions differ: checkout {checkout and checkout[1]}, release {release and release[1].decode()}')
+
+
+def new_version(ini):
+    """CFW only replaces an installed app by a higher version (numbers, at most four): 0.1.<date>.<time>, UTC"""
+    now = time.gmtime()
+    number = f'{int(time.strftime("%Y%m%d", now))}.{int(time.strftime("%H%M%S", now))}'
+    ini, n = re.subn(rb'(?m)^(version=\d+\.\d+)\.\d+$', rb'\1.' + number.encode(), ini)
+    if n != 1:
+        raise SystemExit('plugin.ini: no version')
+    return ini
+
+
 def build(cfw, release, packs, app, out):
+    # first read and check everything, then write
     if out.exists() and any(out.iterdir()):
         raise SystemExit(f'{out} is not empty')
     names = check_packs(packs)
     transform = encoder(cfw)
+    files = {f'CFW-{name}': (cfw / name).read_bytes() for name in ('LICENSE.md', 'NOTICE.md')}
     with zipfile.ZipFile(release) as z:
         for name in z.namelist():
             if not re.fullmatch(r'CFW/[\w.-]+|copie_scr\.sh|LEEME\.TXT', name):
                 raise SystemExit(f'unexpected file in the release: {name}')
-        z.extractall(out)
-    (out / 'copie_scr.sh').write_bytes(transform(add_recovery(transform((out / 'copie_scr.sh').read_bytes()))))
-    for name in ('LICENSE.md', 'NOTICE.md'):
-        shutil.copyfile(cfw / name, out / f'CFW-{name}')
-    plugin = out / 'plugins/bootscreen'
-    plugin.mkdir(parents=True)
-    shutil.copyfile(app, plugin / 'bootscreen.so')
+            files[name] = z.read(name)
+    installer = transform(files.get('copie_scr.sh', b''))
+    files['copie_scr.sh'] = transform(add_recovery(installer))
+    check_version(cfw, installer)
+    files['plugins/bootscreen/bootscreen.so'] = app.read_bytes()
     for source in ('app/plugin.ini', 'app/run.sh', 'flash.sh'):
         source = ROOT / 'car' / source
-        (plugin / source.name).write_bytes(source.read_bytes().replace(b'\r\n', b'\n'))
+        files[f'plugins/bootscreen/{source.name}'] = source.read_bytes().replace(b'\r\n', b'\n')
+    files['plugins/bootscreen/plugin.ini'] = new_version(files['plugins/bootscreen/plugin.ini'])
+    for name, data in files.items():
+        (out / name).parent.mkdir(parents=True, exist_ok=True)
+        (out / name).write_bytes(data)
     shutil.copytree(packs, out / 'packs', copy_function=shutil.copyfile)
     return names
 

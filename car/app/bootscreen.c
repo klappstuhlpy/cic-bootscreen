@@ -39,6 +39,7 @@ static const char *const commands[] = {"check", "apply", "arm"};
 
 typedef struct Run {
     int running, code, cmd;
+    int before;                   /* danger() of the runs before this one, kept by run.sh */
     char name[NAME_MAX_];         /* pack the command is about */
     char active[256];             /* "Picture: ..." of the flasher */
     char last[256];               /* last line, or the one with the reason */
@@ -75,11 +76,21 @@ static App app;
 
 static int starts(const char *line, const char *with) { return !strncmp(line, with, strlen(with)); }
 
+/* What the driver still has to be warned of: 0 nothing, 3 recovery mode, 4 broken picture, 5 not known, 255 no result. Only a run that
+ * says how the unit starts (0, 1, 2) ends a warning. A refusal without knowing it (5) and a run that goes on do not. The same in run.sh. */
+static int danger(const Run *r)
+{
+    if (r->running) return r->before;
+    if (r->code == 5) return r->before ? r->before : 5;
+    if (r->code == 3 || r->code == 4) return r->code;
+    return r->code < NEVER || r->code > 5 ? 255 : 0;
+}
+
 /* Reads STATE. Returns the pid of its first line, 0 = no file. */
 static int read_state(Run *r)
 {
     char line[256], cmd[16], name[NAME_MAX_], c;
-    int pid = 0, whole = 1, reason = 0, code, i;
+    int pid = 0, whole = 1, reason = 0, lines = 0, code, i;
     FILE *f = fopen(STATE, "r");
     memset(r, 0, sizeof *r);
     r->code = NEVER;
@@ -101,6 +112,8 @@ static int read_state(Run *r)
             strcpy(r->name, name);
             continue;
         }
+        if (!lines++ && sscanf(line, "BEFORE %d", &r->before) == 1)
+            continue;
         r->code = UNKNOWN;        /* only the very last line counts */
         if (sscanf(line, "END %d%c", &code, &c) == 2 && c == '\n' && code >= 0) {
             r->code = code;
@@ -166,18 +179,11 @@ static int find_packs(char packs[][NAME_MAX_], int *hidden, char *folder)
     return n;
 }
 
-/* The message line at the top of the screen, for the driver who has left the page. On HmiMain builds that CFW knows. */
-static void notice(const Run *r)
+static void show(const char *text)
 {
     static const char *shown = "";
     const CicFwHostV1 *h = app.host;
     CicFwNoticeV1 note;
-    const char *text = "";
-    if (r->running) {
-        if (r->cmd != CMD_CHECK) text = "Boot picture: working. DO NOT SWITCH OFF";
-    } else if (r->code == 3) text = "Boot picture: RECOVERY MODE IS ON";
-    else if (r->code == 4 || (r->cmd != CMD_CHECK && r->code != NEVER && (r->code < 0 || r->code > 5)))
-        text = "Boot picture: DO NOT SWITCH OFF";
     if (text == shown || h->struct_size < offsetof(CicFwHostV1, hmi_notice) + sizeof h->hmi_notice || !h->hmi_notice ||
         !(h->capabilities & CICFW_HOST_CAP_HMI_NOTICE_FIXED))
         return;
@@ -187,6 +193,16 @@ static void notice(const Run *r)
     note.style = 1;
     if (!h->hmi_notice(h->ctx, &note))
         shown = text;
+}
+
+/* The message line at the top of the screen, for the driver who has left the page. On HmiMain builds that CFW knows. */
+static void notice(const Run *r)
+{
+    const char *text = "";
+    if (r->running && r->cmd != CMD_CHECK) text = "Boot picture: working. DO NOT SWITCH OFF";
+    else if (danger(r) == 3) text = "Boot picture: RECOVERY MODE IS ON";
+    else if (danger(r)) text = "Boot picture: DO NOT SWITCH OFF";
+    show(text);
 }
 
 static void priority(int n)
@@ -227,7 +243,7 @@ static void *work(void *unused)
 {
     static char packs[PACKS_MAX][NAME_MAX_];
     char folder[32], name[NAME_MAX_];
-    int child = 0, npacks = 0, hidden = 0, first = 1, scan, start, cmd = CMD_CHECK, pid, up, changed;
+    int child = 0, npacks = 0, hidden = 0, first = 1, scan, start, cmd = CMD_CHECK, pid, up, changed, before = 0;
     Run r;
     (void)unused;
     folder[0] = name[0] = 0;
@@ -256,6 +272,8 @@ static void *work(void *unused)
             first = 0;
         }
         if (start) {
+            read_state(&r);
+            before = danger(&r);
             child = launch(folder, cmd, name);
             app.host->log(app.host->ctx, child > 0 ? "flasher started" : "flasher could not be started");
             if (child <= 0) child = -1;
@@ -263,10 +281,11 @@ static void *work(void *unused)
         if (child) {              /* our own run: until its first line is there the file is missing or from the run before */
             up = child > 0 && alive(child);
             pid = read_state(&r);
-            if (pid != child && pid > 0 && alive(pid)) {
+            if (pid != child && pid > 0 && r.code == UNKNOWN && alive(pid)) {
                 up = 1;           /* run.sh found another run and left */
             } else if (pid != child) {
                 memset(&r, 0, sizeof r);
+                r.before = before;
                 r.code = UNKNOWN;
                 r.cmd = cmd;
                 strcpy(r.name, name);
@@ -276,7 +295,7 @@ static void *work(void *unused)
             up = pid > 0 && alive(pid);
             read_state(&r);
         }
-        r.running = up;
+        r.running = up && r.code == UNKNOWN; /* after END the pid may belong to another process */
 
         pthread_mutex_lock(&app.lock);
         changed = !app.ready || memcmp(&r, &app.run, sizeof r) || npacks != app.npacks || hidden != app.hidden ||
@@ -339,6 +358,8 @@ static void status(Rows *out)
     int check = r->cmd == CMD_CHECK;
     if (r->running && check) {
         info(out, "Reading the flash. Takes some minutes");
+        if (r->before == 3) info(out, "RECOVERY MODE IS ON");
+        else if (r->before) info(out, "DO NOT SWITCH OFF OR RESTART");
         return;
     }
     if (r->running) {
@@ -375,6 +396,7 @@ static void status(Rows *out)
         info(out, "RECOVERY MODE IS ON");
         info(out, "Next start: the recovery system");
         info(out, "To end: restore the original picture");
+        info(out, "Remove this stick before using E-Sys");
         break;
     case 4:
         info(out, "DO NOT SWITCH OFF OR RESTART");
@@ -382,8 +404,14 @@ static void status(Rows *out)
         info(out, "Write the original back now (row below)");
         break;
     case 5:
+        if (r->before == 3) {
+            info(out, "REFUSED. RECOVERY MODE IS STILL ON");
+            info(out, "Next start: the recovery system");
+            break;
+        }
+        info(out, "DO NOT SWITCH OFF OR RESTART");
         info(out, "REFUSED. Nothing was written");
-        info(out, "NOT KNOWN if the unit starts normally");
+        info(out, r->before == 4 ? "The picture is still broken" : "NOT KNOWN if the unit starts normally");
         break;
     default:
         info(out, "NO RESULT from the flasher");
@@ -399,18 +427,18 @@ static void confirm_rows(Rows *out)
 {
     char text[NAME_MAX_ + 32];
     if (app.cmd == CMD_ARM) {
-        info(out, "TEST. The picture is not changed");
-        info(out, "Next start: the recovery system");
-        info(out, "It has no menu. To end the test:");
-        info(out, "restore here, or restart, insert this");
-        info(out, "stick and wait");
+        info(out, "TEST, never run on a car. Charger on?");
+        info(out, "Next start: recovery system, no menu");
+        info(out, "This stick should then write the");
+        info(out, "original back by itself (untested)");
+        info(out, "Telnet or E-Sys ready, if it does not?");
     } else {
         snprintf(text, sizeof text, "Write: %s", strcmp(app.name, "stock") ? app.name : "the original picture");
         info(out, text);
         info(out, "Untested on hardware. Charger on?");
         info(out, "Wait for the result, do not switch off");
-        info(out, "If power fails, insert this stick: it");
-        info(out, "writes the original back by itself");
+        info(out, "If power fails, this stick should write");
+        info(out, "the original back by itself (untested)");
     }
     /* A second press without turning the knob must not hit YES. The HMI keeps the cursor on the row number that was pressed, or puts it
      * on the last row if the new list is shorter: so YES never has that number and is never the last one. */
@@ -422,7 +450,7 @@ static void confirm_rows(Rows *out)
 static void main_rows(Rows *out)
 {
     const Run *r = &app.run;
-    int bad = r->code == 4 || r->code < NEVER || r->code > 5; /* one way on: the original */
+    int left = danger(r), bad = left == 4 || left == 255; /* one way on: the original */
     if (!app.ready || app.start) {
         info(out, "Please wait");
         return;
@@ -432,7 +460,7 @@ static void main_rows(Rows *out)
         return;
     if (!bad && app.npacks) row(out, DO_PACKS, 0, "Choose a picture");
     row(out, DO_RESTORE, 0, "Restore the original picture");
-    if (r->code == 0 && app.folder[0]) row(out, DO_TEST, 0, "Recovery test (keeps the picture)");
+    if (r->code == 0 && app.folder[0]) row(out, DO_TEST, 0, "Recovery test (ends with the original)");
     row(out, DO_CHECK, 0, "Read the flash again");
 }
 
@@ -537,7 +565,7 @@ static int init(const CicFwHostV1 *host, void **self)
     return pthread_create(&app.thread, 0, work, 0) ? -1 : 0;
 }
 
-/* Ends the thread, not the flasher. */
+/* The app is removed or the HMI ends. Ends the thread, not the flasher. */
 static void shutdown_app(void *self)
 {
     (void)self;
@@ -545,6 +573,7 @@ static void shutdown_app(void *self)
     app.stop = 1;
     pthread_mutex_unlock(&app.lock);
     pthread_join(app.thread, 0);
+    show("");                     /* nobody could take it away later */
 }
 
 static const CicFwModuleV1 module = {
