@@ -12,7 +12,6 @@
 | [flasher.md](flasher.md) | `car/flash.sh`: commands, exit codes, each step, evidence for the tools it uses, tests |
 | [pack-format.md](pack-format.md) | the files `pc/bootpack.py` writes, and what it guarantees |
 | [research-flash.md](research-flash.md) | the facts about the flash and the boot loader, with addresses. Everything else is built on it |
-| [plan.md](plan.md) | the goal and the fixed rules of the project |
 
 ## Reading order for a reviewer
 

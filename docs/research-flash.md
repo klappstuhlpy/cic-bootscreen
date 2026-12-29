@@ -138,7 +138,7 @@ Tools in the normal system: `/bin/flashit` and `/usr/bin/flashctl`. `flashit` op
 | `-f` file | file to program. **Without `-d` it does not erase first** | PROVEN |
 | `-d` | erase before programming | PROVEN |
 | `-p` | device, default `/dev/fs0` | PROVEN / default INFERRED |
-| `-x` | skip the read-back and compare that `flashit` otherwise always does (corrected in Task 2, see flasher.md) | PROVEN |
+| `-x` | skip the read-back and compare that `flashit` otherwise always does (corrected later, see flasher.md) | PROVEN |
 
 A raw `write()` or `cp` to `/dev/fs0p2` without an erase only clears bits and would damage the image.
 
