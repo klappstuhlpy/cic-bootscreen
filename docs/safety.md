@@ -57,7 +57,7 @@ reports a bricked CIC after symlinking the splash and `chmod` on `/etc`. The cau
 
 ## Do the recovery test first
 
-It erases only the FPGA sector, not the picture. But the recovery system was never started on this car:
+It clears only the 4-byte tag of the FPGA sector, not the picture, as BMW's own programming does. But the recovery system was never started on this car:
 
 - **If it does not start**, only the serial console or a chip programmer is left. Both are untested.
 - If it starts but does not run the stick, telnet or E-Sys **with the FPGA unit** may help. Have both ready before the test.
@@ -67,9 +67,12 @@ BMW's start script of the recovery system also changes files on every start: it 
 
 1. Choose `Recovery test` and confirm. The menu must say `RECOVERY MODE IS ON`.
 2. `Restart the unit` in the menu, then insert the same stick (if it is still in: pull it and insert it again) and wait. There is no menu.
-3. The stick should write the original picture back and restart the unit.
+3. The stick restarts the unit. If BMW's system has not put the tag back by itself, the stick first writes the FPGA sector back. The picture is not touched.
 
-**Passed** only if the last lines of `recovery.txt` on the stick are `apply stock: 0 ...` and `restarting`, **and** the unit starts normally again.
+Before you use E-Sys after a test in which the stick did not run: start the normal system and insert the stick once, so that the menu
+reads the flash. That removes the test's mark.
+
+**Passed** only if the last line of `recovery.txt` on the stick is `restarting` (before it: `recovery test: ...` or `untest: 0 ...`), **and** the unit starts normally again.
 If there is no `recovery.txt`, the script did not start or did not find the stick: not passed. `Restore the original picture` in the menu also
 ends recovery mode, but it does not prove that the recovery works.
 

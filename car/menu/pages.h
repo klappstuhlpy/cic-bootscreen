@@ -46,7 +46,7 @@ static const char *const commands[] = {"check", "apply", "arm"};
 typedef struct {
     int running, code, cmd;
     int step;                  /* writing: 0 comparing, 1 erasing, 2 the picture, 3 the FPGA sector back. From the flasher's last such line */
-    int armed;                 /* the recovery test did erase the FPGA sector: only then is its exit code 3 a success */
+    int armed;                 /* the recovery test did clear the FPGA tag: only then is its exit code 3 a success */
     int before;                /* danger() of the runs before this one, kept by run.sh */
     char name[NAME_MAX_];      /* pack the command is about */
     char active[256];          /* "Picture: ..." of the flasher */
@@ -143,7 +143,7 @@ static int read_state(Run *r)
         if (starts(line, "Do not switch off, ")) r->step = 1;
         else if (starts(line, "Writing the picture.")) r->step = 2;
         else if (starts(line, "Writing the FPGA sector back.")) r->step = 3;
-        if (!strcmp(line, "Recovery test: only the FPGA sector was erased.")) r->armed = 1;
+        if (!strcmp(line, "Recovery test: only the FPGA tag was cleared.")) r->armed = 1;
         if (starts(line, "Picture: ")) {
             strcpy(r->active, line + 9);
         } else if (starts(line, "REFUSED: ") || starts(line, "FAILED: ")) {
@@ -394,7 +394,7 @@ static void confirm_page(void)
     case CMD_ARM:
         ui.title = "Recovery test";
         line(TONE_BAD, "A TEST that was never run on a car. Is the charger on?");
-        line(TONE_TEXT, "It erases the FPGA sector, not the picture");
+        line(TONE_TEXT, "It clears the FPGA tag, not the picture");
         line(TONE_TEXT, "Next start: the recovery system. There is no menu in it");
         line(TONE_TEXT, "Then insert this stick (again). It should write the original");
         line(TONE_TEXT, "picture back and restart the unit (untested)");

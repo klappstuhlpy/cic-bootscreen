@@ -19,7 +19,7 @@ S=/dev/shmem/bootscreen
 # be running.
 to_ram() {
     for f; do
-        cmp "$stick/BOOTSCREEN/$f" "$S-$f" > /dev/null 2>&1 || cp "$stick/BOOTSCREEN/$f" "$S-$f" && cmp "$stick/BOOTSCREEN/$f" "$S-$f" > /dev/null 2>&1 && chmod 755 "$S-$f" || return 1
+        cmp "$stick/BOOTSCREEN/$f" "$S-$f" > /dev/null 2>&1 || cp "$stick/BOOTSCREEN/$f" "$S-$f" && cmp "$stick/BOOTSCREEN/$f" "$S-$f" > /dev/null 2>&1 && { [ -x "$S-$f" ] || chmod 755 "$S-$f"; } || return 1
     done
 } 2>/dev/null
 
@@ -58,13 +58,34 @@ recovery() {
         log "cannot copy from the stick. Nothing was done"
         exit 1
     }
+    # A recovery test was started: 4 zero bytes are then ours. The mark counts once, so that it cannot be left over for a later E-Sys run.
+    tagtest=
+    [ -f /mnt/hbuser/bootscreen/tagtest ] && tagtest=yes && rm -f /mnt/hbuser/bootscreen/tagtest && sync 2>/dev/null
     ksh $S-flash.sh "$stick/packs" check < /dev/null > /dev/null 2>&1
     code=$?
     log "check: $code (3 = recovery mode, only then something is written)"
+    if [ $code = 0 ] && [ -n "$tagtest" ]; then
+        log "recovery test: the recovery system started and ran this stick, and the FPGA tag is back already. Nothing to write"
+        log "restarting"
+        sync 2>/dev/null
+        $S-restart
+        exit 0
+    fi
     [ $code = 3 ] || exit 1
     # BMW's programming does not erase the FPGA sector first, it only sets its first 4 bytes to 0 (docs/research-flash.md, section 4).
     # Exactly that = not our doing: hands off. The same if it cannot be compared.
     found=$(sector)
+    if [ "$found" = esys ] && [ -n "$tagtest" ]; then
+        log "recovery test: writing the FPGA sector back"
+        ksh $S-flash.sh "$stick/packs" untest yes < /dev/null > /dev/null 2>&1
+        code=$?
+        log "untest: $code (0 = done; other codes: docs/flasher.md, reason: packs/report.txt)"
+        [ $code = 0 ] || exit 1
+        log "restarting"
+        sync 2>/dev/null
+        $S-restart
+        exit 0
+    fi
     if [ "$found" != ours ]; then
         [ "$found" = esys ] && log "the FPGA sector is as BMW's programming (E-Sys) leaves it, not as this menu does. Nothing was written" ||
             log "it could not be checked if E-Sys is programming the unit. Nothing was written"
@@ -89,7 +110,7 @@ restart_ok() {
     run= last= armed=
     while read -r a b c; do
         [ "$a" = RUN ] && run=${run:-$c}
-        [ "$a $b $c" = "Recovery test: only the FPGA sector was erased." ] && armed=yes
+        [ "$a $b $c" = "Recovery test: only the FPGA tag was cleared." ] && armed=yes
         last="$a $b$c"
     done < $S.state
     [ "$last" = "END 0" ] || { [ "$last" = "END 3" ] && [ "$run" = "arm stock" ] && [ -n "$armed" ]; }
@@ -144,6 +165,8 @@ main() {
     PATH=/bin:/usr/bin:/proc/boot:/sbin:/usr/sbin:/opt/bin:/mnt/EFS_RO/opt/bin
     export PATH
     trap '' HUP INT TERM PIPE
+    # After a write /mnt/EFS_RO may be gone: then the copy the flasher has made
+    [ -f $S.lock.cmp.ok ] && cmp() { $S.lock.cmp "$@"; }
     for stick in "$1" /fs/usb0 /fs/usb1 /mnt/umass*; do
         [ -f "$stick/BOOTSCREEN/flash.sh" ] && [ -d "$stick/packs" ] && break
         stick=

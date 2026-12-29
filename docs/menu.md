@@ -32,9 +32,9 @@ Copy the content of `out/stick` to an empty FAT32 stick. It contains BMW data fr
 3. Turn to choose, press to confirm. The very first turn step may only wake the knob.
 4. `Recovery test` first, once, **with other ways in ready: telnet, and E-Sys with the firmware including the FPGA unit** ([Risk](safety.md#risk)). It is untested
    that the unit starts the recovery system and that the stick works there. If it does not start, only the serial console or a chip
-   programmer is left, also untested. The test erases the FPGA sector and leaves the unit in recovery mode.
-   Then `Restart the unit`, insert the stick (if it is still in: pull it and insert it again), wait. **Only if the original is written and the
-   unit starts normally again, the test is passed.** `Restore the original picture` in the menu also ends recovery mode, but proves
+   programmer is left, also untested. The test clears the 4-byte FPGA tag and leaves the unit in recovery mode.
+   Then `Restart the unit`, insert the stick (if it is still in: pull it and insert it again), wait. **Only if `recovery.txt` ends with `restarting`
+   and the unit starts normally again, the test is passed.** `Restore the original picture` in the menu also ends recovery mode, but proves
    nothing about a later interruption. The test always ends with the original picture.
 5. `Choose a picture`, a picture, then turn to `YES, write it now` and press. The same for `Restore the original picture`. Wait for `DONE`, then
    `Restart the unit`.
@@ -62,7 +62,7 @@ Screenshots of the emulator with the fake flash described below.
   after two minutes without input, or when the stick is pulled.
 - **It never restarts the unit by itself.** `Restart the unit` is only there after `DONE` and after a recovery test that did erase the FPGA sector, and
   asks first. The script looks again: no lock, no half written picture (`/mnt/hbuser/bootscreen/writing`), and the last result is 0, or 3 from the
-  recovery test with the line `Recovery test: only the FPGA sector was erased.`
+  recovery test with the line `Recovery test: only the FPGA tag was cleared.`
 
 What is left on the unit: BMW's launcher keeps its decoded copy of the script, `/HBpersistence/copie_scr.sh`, as with every such stick. The flasher keeps the saved originals in
 `/mnt/hbuser/bootscreen` (about 40 MB). Everything else is in RAM and gone after a restart.
@@ -97,7 +97,8 @@ switched on, a restart is no new risk: the unit has already started once with wh
 
 There is no menu. Insert the same stick after the start and wait. A stick that is already inserted at the start is not run (BMW's
 launcher, see below), so after a power failure pull it and insert it again. What happens then: if `flash.sh check` says "recovery mode" (3), the stick should write the
-**original** picture back, switch recovery mode off and restart the unit. In every other state it writes nothing. This needs no further confirmation, the menu says so before every write.
+**original** picture back, switch recovery mode off and restart the unit. After a recovery test it only writes the FPGA sector back (nothing
+if BMW's system has already done that) and restarts the unit, without touching the picture. In every other state it writes nothing. This needs no further confirmation, the menu says so before every write.
 Result: `recovery.txt` (each step, added at the end) and `packs/report.txt` on the stick. No `recovery.txt` = the script did not start or did not
 find the stick. Then only telnet is left, `flash.sh` by hand as in [safety.md](safety.md#do-the-recovery-test-first), or E-Sys with the FPGA unit. Do not cut the power before the unit
 restarts by itself or `recovery.txt` shows the result.

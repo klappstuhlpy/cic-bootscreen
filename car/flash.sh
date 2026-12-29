@@ -3,7 +3,8 @@
 #
 #   flash.sh PACKS check            read only: what is in the flash
 #   flash.sh PACKS apply NAME yes   write a pack; "stock" restores the original
-#   flash.sh PACKS arm yes          recovery test: only erase the FPGA sector, so that the next start is the recovery system
+#   flash.sh PACKS arm yes          recovery test: only clear the FPGA tag, so that the next start is the recovery system
+#   flash.sh PACKS untest yes       end of the recovery test: only write the FPGA sector back
 #
 # Exit code (docs/flasher.md): 0 done, 1 refused, nothing written, the unit starts normally, 2 failed, but the old or original picture is
 # complete and the unit starts normally, 3 the unit is LEFT IN RECOVERY MODE, 4 the picture is BROKEN and recovery mode is off,
@@ -116,6 +117,38 @@ state() {
 # Its exit code is only reported. What counts is the comparison afterwards.
 flash() {
     out=$(flashit -p "$DEV" "$@" 2>&1 < /dev/null) || say "flashit $*: $out"
+}
+
+# marked PICTURE: is the flash equal to this picture and the unit's FPGA sector, except that the sector's first 4 bytes (".HDG") are 0?
+# The fifth difference cmp lists is then the byte behind the picture sectors, the one that must differ (see at).
+marked() {
+    for try1 in 1 2 3; do
+        cat "${O}p0-head" "${O}fpga.bin" "${O}p0-tail" "${DEV}p1" "${O}p2-head" "$1" "${O}blank" 2>/dev/null | cmp -l - "$DEV" 2>/dev/null | {
+            n=0
+            while read -r p a b; do
+                n=$((n + 1))
+                [ $n = 5 ] && break
+                [ "$p $b" = "$((FPGA1 + n - 1)) 0" ] || exit 1
+            done
+            [ $n = 5 ] && [ "$p" = $END ]
+        } && return 0
+    done
+    return 1
+}
+
+# The recovery test sets only these 4 bytes to 0, without erasing, as BMW's own programming does (docs/research-flash.md, section 4):
+# the recovery system may then put them back by itself, and so can the stick. Only with a complete picture in the flash: with a half
+# written one that repair would start it, so a picture write always erases the whole sector (arm).
+mark() {
+    print -n '\0000\0000\0000\0000' > "$W/zero4" && ( : > "$W/tagtest" ) 2>/dev/null || refuse "cannot write to $W (disk full?)"
+    sync 2>/dev/null
+    flash -a 40000 -f "$W/zero4"
+    marked "$CUR" && return 0
+    at "$CUR" "${O}fpga.chk"
+    rm -f "$W/tagtest"
+    [ $POS = $END ] || disarm "$CUR" || left "FAILED: the recovery test did not work and the FPGA sector could not be written back"
+    say "FAILED: could not clear the FPGA tag. The old picture is still there, the unit starts normally."
+    exit 2
 }
 
 arm() {
@@ -317,9 +350,9 @@ main() {
     P=$1 CMD=$2 NAME=stock STATE= WRITING=
     case $CMD in
         check) OK=yes ;;
-        arm) OK=$3 ;;
+        arm|untest) OK=$3 ;;
         apply) NAME=$3 OK=$4 ;;
-        *) echo "usage: flash.sh PACKS check | apply NAME yes | arm yes"; exit 5 ;;
+        *) echo "usage: flash.sh PACKS check | apply NAME yes | arm yes | untest yes"; exit 5 ;;
     esac
     [ -d "$W" ] || mkdir "$W" || { echo "REFUSED: cannot create $W"; exit 5; }
     # a lost telnet session or a closed window must not stop it half way
@@ -334,7 +367,15 @@ main() {
 
     case $NAME in ''|unit|*[!a-z0-9-]*) refuse "bad pack name" ;; esac
     [ "$OK" = yes ] || refuse "not confirmed"
-    for t in cat cp cmp rm flashit; do command -v $t > /dev/null || refuse "$t not found on this unit"; done
+    # cmp and chmod are in a flash file system (/mnt/EFS_RO) in the normal system, and the flash driver may unmount those when /dev/fs0 is
+    # written. So cmp is copied to RAM before anything is written, and the copy stays until the restart: a later run has nothing else.
+    # cp, cat, rm and flashit are in the boot and root images, which are in RAM.
+    if [ ! -f "$LOCK.cmp.ok" ]; then
+        c=$(command -v cmp) && cat "$c" > "$LOCK.cmp" && chmod 755 "$LOCK.cmp" && "$LOCK.cmp" "$c" "$LOCK.cmp" && : > "$LOCK.cmp.ok" ||
+            refuse "cannot copy cmp to RAM"
+    fi
+    cmp() { "$LOCK.cmp" "$@"; }
+    for t in cat cp rm flashit; do command -v $t > /dev/null || refuse "$t not found on this unit"; done
     originals
     say "FPGA sector: $STATE"
 
@@ -351,6 +392,7 @@ main() {
             refuse "the picture in the flash is unknown. Put the pack that was written last on the stick"
         fi
     fi
+    [ $STATE = intact ] && rm -f "$W/tagtest"      # a recovery test is over
     if [ $RECOVERY != ok ]; then
         case $STATE in
             intact) refuse "the recovery system in the flash differs from the backup" ;;
@@ -374,6 +416,15 @@ main() {
     fi
 
     save
+    # The end of a recovery test, used by the stick in the recovery system: BMW's system may be putting the tag back at the same time, so
+    # the picture, which is complete, is never touched. Only the FPGA sector is written, with the same content BMW would write.
+    if [ $CMD = untest ]; then
+        [ $STATE = intact ] && { say "OK: recovery mode is off."; exit 0; }
+        [ $STATE = partial ] && find_active || left "REFUSED: not the state of a recovery test (nothing was written)."
+        disarm "$CUR" || left "FAILED: the FPGA sector could not be written back"
+        say "OK: recovery mode is off. The picture was not touched."
+        exit 0
+    fi
     if [ $STATE = partial ] && [ $RECOVERY != ok ]; then
         # Do not write the picture: a power loss would start a recovery system that is not known. If the picture is complete, only the FPGA
         # sector is missing.
@@ -388,6 +439,13 @@ Put the stick with all packs in, also the one that was in the flash."
     fi
     keep_pictures
     sync 2>/dev/null
+
+    if [ $CMD = arm ] && [ $STATE = intact ]; then
+        say "Do not switch off. Clearing the FPGA tag."
+        mark
+        say "Recovery mode is on: a restart now starts the recovery system."
+        left "Recovery test: only the FPGA tag was cleared."
+    fi
 
     if [ $STATE != armed ]; then
         [ $RECOVERY = ok ] || repair            # only "broken" comes here with a recovery system that is not known: do not start it
@@ -410,8 +468,9 @@ Put the stick with all packs in, also the one that was in the flash."
         fi
         STATE=armed
     fi
+    rm -f "$W/tagtest"                  # the sector is empty now: the mark of a recovery test is gone
     say "Recovery mode is on: a restart now starts the recovery system."
-    [ $CMD = arm ] && left "Recovery test: only the FPGA sector was erased."
+    [ $CMD = arm ] && left "Recovery mode is on, but the picture is broken. Write a picture now."
 
     # From here until a good end the picture sectors may be half written. If the file cannot be made, only a later run lacks this knowledge.
     WRITING=yes

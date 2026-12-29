@@ -5,7 +5,8 @@ Runs on the unit under `/bin/ksh`. **Never run on a real unit.** Input: packs fr
 ```
 ksh flash.sh PACKS check            read only: state of the FPGA sector, picture in the flash
 ksh flash.sh PACKS apply NAME yes   write a pack; NAME stock = restore the original
-ksh flash.sh PACKS arm yes          recovery test: erase the FPGA sector only, fs0p2 is not touched (the "apply" after it writes the picture too)
+ksh flash.sh PACKS untest yes       end of the recovery test: write the FPGA sector back, never the picture
+ksh flash.sh PACKS arm yes          recovery test: clear the 4-byte FPGA tag only (the "apply" after it writes the picture too)
 ```
 
 `PACKS` is an absolute path, for example `/fs/usb0/packs`. Working files and `report.txt` are in `/mnt/hbuser/bootscreen` (hard disk,
@@ -33,8 +34,12 @@ stick may be pulled after the first erase, nothing else is read from it then.
    The picture must be stock, one of the packs on the stick, or one that this script wrote (copies on the hard disk). Otherwise it refuses.
 3. Saves the good set on the hard disk, if it came from the stick, and copies of the picture in the flash (`last.bin`) and of the
    one to write (`next.*` and `next2.*`, two pairs).
-4. Erases the FPGA sector 0x40000-0x7ffff and compares that it is empty. A start now leads to the recovery system. Always the whole sector, never
-   only its header: BMW's recovery system would repair a header by itself (research-flash.md, section 4).
+4. Erases the FPGA sector 0x40000-0x7ffff and compares that it is empty. A start now leads to the recovery system. For a picture write always the
+   whole sector, never only its header: BMW's recovery system can repair a header by itself (research-flash.md, section 4), and the next
+   start would then run a half written picture.
+   `arm` (the recovery test) is the exception: the picture is complete, so it only sets the 4 bytes of the tag `.HDG` at 0x40000 to 0,
+   without erasing. If BMW's system puts them back, the next start is the normal one without any help. If not, the stick writes the sector
+   back (it knows the mark is its own by the file `tagtest` in the working folder). Stops here, exit code 3.
 5. Makes the file `writing` (removed at every good end, and when a later run finds a complete picture and a good FPGA sector).
    Erases and writes 0x680000-0x73ffff, compares. Three tries, then the original picture, three tries.
 6. Only if step 5 compared equal: erases and writes the FPGA sector, compares everything again from 0 to 0x73ffff.
@@ -93,7 +98,10 @@ driver options of the recovery system were run. The hard disk was replaced by RA
 
 ## Not proven
 
-- Nothing was run on hardware. The recovery system has never been started on this car. Do the recovery test (`arm`) first.
+- `cmp` is copied to RAM before the first write, because the flash driver may unmount the flash file systems (`/mnt/EFS_RO`) when
+  `/dev/fs0` is written (reported by isaacrivas10 from the driver code; not checked here).
+- When BMW's recovery system repairs the tag: two callers of the routine were found in its code, not what triggers them.
+- Nothing was written on hardware. The recovery system has never been started on this car. Do the recovery test (`arm`) first.
 - That no sector is write protected in the real chip. BMW's own programming application only uses the erase command, never the unlock
   command, and a script of the unit erases the FPGA sector with plain `flashit`. A protected FPGA sector would end with exit code 2
   before anything has changed. Protected picture sectors, with stock in the flash: also 2, after the FPGA sector is written back.

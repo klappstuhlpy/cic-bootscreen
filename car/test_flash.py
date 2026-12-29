@@ -212,8 +212,9 @@ class Flash(unittest.TestCase):
         self.kill_lock()
 
     def kill_lock(self):                                        # what a restart does
-        if os.path.exists(self.dir + '/lock'):
-            os.remove(self.dir + '/lock')
+        for name in ('lock', 'lock.cmp', 'lock.cmp.ok'):
+            if os.path.exists(self.dir + '/' + name):
+                os.remove(self.dir + '/' + name)
 
     def poke(self, addr, data):
         with open(self.dev, 'r+b') as f:
@@ -269,10 +270,52 @@ class Flash(unittest.TestCase):
         self.assertEqual(self.run_sh('arm', 'yes'), 3, self.out)
         self.assertIn('LEFT IN RECOVERY MODE', self.out)
         self.assertEqual(self.starts(), 'recovery')
-        self.assertEqual(self.calls['erase'], 1)
+        self.assertNotIn('erase', self.calls)                  # only the 4 bytes of the tag, as BMW's programming does
+        self.assertEqual(self.flash()[0x40000:0x80000], bytes(4) + bytes(self.img[0x40004:0x80000]))
+        self.assertTrue(os.path.exists(self.dir + '/hdd/tagtest'))
         self.assertEqual(self.run_sh('check'), 3, self.out)
         self.assertEqual(self.run_sh('apply', 'stock', 'yes'), 0, self.out)
-        self.assertEqual((self.calls['erase'], self.calls['write']), (4, 8))        # the picture too
+        self.assertEqual((self.calls['erase'], self.calls['write']), (5, 8))        # the whole sector first, the picture too
+        self.assertTrue(self.flash() == bytes(self.img))
+        self.assertFalse(os.path.exists(self.dir + '/hdd/tagtest'))
+
+    def test_tag_repaired_by_the_recovery_system(self):
+        self.assertEqual(self.run_sh('arm', 'yes'), 3, self.out)
+        self.kill_lock()
+        self.poke(0x40000, b'.HDG')
+        self.assertEqual(self.run_sh('check'), 0, self.out)
+        self.assertFalse(os.path.exists(self.dir + '/hdd/tagtest'))
+
+    def test_end_of_recovery_test(self):
+        """the FPGA sector only, whatever picture is in the flash; the RAM copy of cmp is there for the next run"""
+        for name in ('stock', 'one'):
+            with self.subTest(name=name):
+                self.reset(name)
+                self.assertEqual(self.run_sh('arm', 'yes'), 3, self.out)
+                self.assertTrue(os.path.exists(self.dir + '/lock.cmp'))
+                self.assertEqual(self.run_sh('untest', 'yes'), 0, self.out)
+                self.assertEqual((self.calls['erase'], self.calls['write']), (1, 2))
+                self.assertEqual(self.starts(), name)
+                self.assertEqual(self.run_sh('untest', 'yes'), 0, self.out)
+                self.assertNotIn('write', self.calls)
+        self.run_sh('apply', 'two', 'yes', fault='erase:3:half')                    # picture half written: not for untest
+        self.kill_lock()
+        before = self.flash()
+        self.assertEqual(self.run_sh('untest', 'yes'), 3, self.out)
+        self.assertTrue(self.flash() == before)
+
+    def test_tag_cannot_be_cleared(self):
+        for fault in ('write:1:error', 'write:1:part'):
+            with self.subTest(fault=fault):
+                self.reset('one')
+                self.assertEqual(self.run_sh('arm', 'yes', fault=fault), 2, self.out)
+                self.assertEqual(self.starts(), 'one')
+
+    def test_power_off_while_clearing_the_tag(self):
+        self.run_sh('arm', 'yes', fault='write:1:half')
+        self.kill_lock()
+        self.assertEqual(self.starts(), 'recovery')
+        self.assertEqual(self.run_sh('apply', 'stock', 'yes'), 0, self.out)
         self.assertTrue(self.flash() == bytes(self.img))
 
     # ------------------------------------------------------------ refusals: the flash is never written
@@ -463,7 +506,7 @@ class Flash(unittest.TestCase):
         for damaged in (False, True):
             with self.subTest(damaged=damaged):
                 self.reset('one')
-                self.run_sh('arm', 'yes')
+                self.poke(0x40000, b'\xff' * S)           # as a picture write leaves it: erased
                 with open(self.dev + 'p4', 'r+b') as f:
                     f.write(b'xx')
                 self.run_sh('apply', 'stock', 'yes', fault='write:8:half')

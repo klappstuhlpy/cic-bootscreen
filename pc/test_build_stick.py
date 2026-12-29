@@ -13,7 +13,7 @@ import build_stick
 
 KSH = os.environ.get('KSH_BIN') or shutil.which('mksh')
 FPGA = (b'.HDG' + bytes(range(1, 253)) * 1041)[:0x40000]
-ARMED = 'Recovery test: only the FPGA sector was erased.'
+ARMED = 'Recovery test: only the FPGA tag was cleared.'
 PROGRAM = b'\x7fELF\x01\x01' + bytes(12) + b'\x2a\x00'
 
 
@@ -138,6 +138,12 @@ class Stick(unittest.TestCase):
         for how in ({'sets': []}, {'files': damaged}, {'fpga': FPGA}, {'files': {'mnt/hbuser/bootscreen/saved-p0-head': ''}}):
             self.assertEqual(self.run_stick(True, 3, **how), ['check'])
             self.assertIn('could not be checked', self.log)
+        mark = {'mnt/hbuser/bootscreen/tagtest': ''}                                # a recovery test was started
+        self.assertEqual(self.run_stick(True, 3, fpga=esys, files=mark), ['check', 'untest yes', 'restart'])     # ours: picture not touched
+        self.assertFalse((self.root / 'mnt/hbuser/bootscreen/tagtest').exists())    # it counts once
+        self.assertEqual(self.run_stick(True, 3, fpga=esys, files=mark, apply=3), ['check', 'untest yes'])
+        self.assertEqual(self.run_stick(True, 0, files=mark), ['check', 'restart'])  # BMW's system has put the tag back
+        self.assertIn('the FPGA tag is back', self.log)
         for code in (0, 1, 2, 4, 5, 127):                                           # not in recovery mode, or not known: hands off
             self.assertEqual(self.run_stick(True, code), ['check'])
             self.assertIn(f'check: {code}', self.log)

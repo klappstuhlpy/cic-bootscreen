@@ -463,7 +463,7 @@ class Menu(unittest.TestCase):
         self.assertFalse(any('Restart' in r or r == 'Close' for r in self.rows()))
         self.run_to('exit 0', 'DONE')
         os.remove(self.d + '/calls')
-        done = 'Recovery test: only the FPGA sector was erased.'
+        done = 'Recovery test: only the FPGA tag was cleared.'
         with open(HERE + '/../flash.sh') as f:
             self.assertIn(f'left "{done}"', f.read())
         self.plan(f'echo "{done}"; exit 3')
