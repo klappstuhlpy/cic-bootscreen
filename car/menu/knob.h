@@ -1,8 +1,8 @@
 /* knob.h: finds the iDrive controller in HmiMain's memory through two callbacks (read, write), reads the knob, mutes HmiMain's own handling
  * of it, and turns its values into steps and presses. No QNX, no screen: menu.c gives the callbacks /proc/<pid>/as.
  *
- * From instmenu (src/instmenu_core.h) of the CarPlay stick, PolyForm Noncommercial 1.0.0, see NOTICE. Only parts were left out, the code is
- * unchanged.
+ * From instmenu (src/instmenu_core.h) of the CarPlay stick, PolyForm Noncommercial 1.0.0, see NOTICE. Parts were left out, and every
+ * event got the time when the knob was read (ms). The rest of the code is unchanged.
  *   Required Notice: Copyright (c) 2026 josemalm32 (https://github.com/josemalm32)
  *   Required Notice: Install menu by jmalm and scrypt_tokens
  *
@@ -551,6 +551,7 @@ typedef struct {
     int c; /* which controller */
     short pos;
     int push;
+    unsigned long ms; /* when it was read */
     im_u32 raw[IM_RAW_TURN + IM_RAW_PUSH];
 } im_event;
 
@@ -591,9 +592,10 @@ static void im_events_init(im_events *q, const im_ctrl *c, int n) {
 }
 
 /* One reading of controller i: kept when anything changed. */
-static void im_events_read(im_events *q, int i, const im_ctrl *c) {
+static void im_events_read(im_events *q, int i, const im_ctrl *c, unsigned long ms) {
     im_event e;
     im_event_of(&e, i, c);
+    e.ms = ms;
     if (e.pos == q->last[i].pos && e.push == q->last[i].push && !memcmp(e.raw, q->last[i].raw, sizeof e.raw)) return;
     q->last[i] = e;
     im_events_put(q, &e);

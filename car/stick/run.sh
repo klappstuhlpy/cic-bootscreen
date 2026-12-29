@@ -13,6 +13,14 @@ main() {
     # The test overrides of flash.sh must never come in from outside on a unit.
     unset BOOT_DEV BOOT_WORK BOOT_LOCK BOOT_TOOLS
     trap '' HUP INT TERM PIPE
+    # Looking at the file of the run before and starting a new one must not be done by two at the same time.
+    mine=
+    for try in 1 2 3 4 5; do
+        ( set -C; echo $$ > $STATE.lock ) 2>/dev/null && mine=yes && break
+        read -r pid < $STATE.lock && { kill -0 "$pid" || rm -f $STATE.lock; }       # killed in that moment
+        sleep 1
+    done 2>/dev/null
+    [ -n "$mine" ] || exit 1
     before= pid= old= last=
     if [ -f $STATE ]; then
         while read -r a b c; do
@@ -25,7 +33,7 @@ main() {
             "END 3"|"END 4") before=${last#END } ;;
             "END 5") before=$old; [ "${old:-0}" = 0 ] && before=5 ;;    # refused: what was wrong before still is
             "END "*) before=255 ;;
-            *) kill -0 "$pid" 2>/dev/null && exit 1     # still running: do not touch its file
+            *) kill -0 "$pid" 2>/dev/null && { rm -f $STATE.lock; exit 1; }     # still running: do not touch its file
                before=255 ;;
         esac
     fi
@@ -34,6 +42,7 @@ main() {
     [ "$2" = apply ] && name=$3
     echo "RUN $$ $2 $name
 BEFORE ${before:-0}"
+    rm -f $STATE.lock
     /bin/ksh "${0%/*}/bootscreen-flash.sh" "$@"
     echo "END $?"
     exit 0

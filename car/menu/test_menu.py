@@ -27,13 +27,15 @@ static int (*spawner)(char **);
 static short pos;
 static unsigned long ms = 5000, step = 1000;
 static int spawn_ksh(char **argv) { return spawner(argv); }
-static void feed(int push) { im_event e; memset(&e, 0, sizeof e); e.pos = pos; e.push = push; ui_knob(&e, ms += step); }
-static void shown(void) { if (ui.fresh) { feed(0); ui.fresh = 0; } }
+static void feed(int push) { im_event e; memset(&e, 0, sizeof e); e.pos = pos; e.push = push; e.ms = ms; ui_knob(&e); }
+static void shown(void) { if (ui.fresh) feed(0); ui_drawn(ms); }
+/* one reading of the knob dt after the last one; draw: the screen is drawn after it */
+void t_event(int turn, int push, int dt, int draw) { pos += turn; ms += dt; feed(push); if (draw) shown(); }
 void t_start(int knob, int (*f)(char **)) { spawner = f; pos = 7; ui_start(knob); shown(); }
 int t_poll(void) { int r = ui_poll(); shown(); return r; }
-void t_turn(int n) { for (; n; n -= n > 0 ? 1 : -1) { pos += n > 0 ? 1 : -1; feed(0); } }
+void t_turn(int n) { for (; n; n -= n > 0 ? 1 : -1) t_event(n > 0 ? 1 : -1, 0, step, 1); }
 void t_step(int n) { step = n; }
-void t_press(void) { feed(1); shown(); feed(0); }
+void t_press(void) { t_event(0, 1, step, 1); t_event(0, 0, step, 1); }
 int t_choose(int n) { ui_choose(n); shown(); return ui.quit; }
 int t_get(int what) { return what == 0 ? ui.nlines : what == 1 ? ui.nrows : what == 2 ? ui.m.sel : what == 3 ? ui.quit : ui_idle_end(); }
 const char *t_line(int i) { return ui.lines[i].text; }
@@ -49,8 +51,8 @@ int t_queue(void)
     int n = 0;
     memset(&c, 0, sizeof c);
     im_events_init(&q, &c, 1);
-    c.pos = 1; im_events_read(&q, 0, &c);
-    c.push = 1; im_events_read(&q, 0, &c);
+    c.pos = 1; im_events_read(&q, 0, &c, 1);
+    c.push = 1; im_events_read(&q, 0, &c, 2);
     im_events_restart(&q);
     im_menu_init(&m, 2);
     while (im_events_next(&q, &e)) n += im_menu_feed(&m, 0, e.pos, e.push) == IM_MENU_NONE ? 1 : 100;
@@ -189,8 +191,8 @@ class Menu(unittest.TestCase):
 
     def test_every_exit_code(self):
         good, off = 'The unit starts normally', 'DO NOT SWITCH OFF OR RESTART'
-        expect = {0: ('DONE', None), 1: ('REFUSED. Nothing was written', good), 2: ('FAILED. The new picture', good),
-                  3: ('RECOVERY MODE IS ON', 'restore the original'), 4: ('Broken picture', off), 5: ('REFUSED. Nothing', 'NOT KNOWN if the unit'),
+        expect = {0: ('DONE', None), 1: ('REFUSED. This run wrote nothing', good), 2: ('FAILED. The new picture', good),
+                  3: ('RECOVERY MODE IS ON', 'restore the original'), 4: ('Broken picture', off), 5: ('REFUSED. This run', 'NOT KNOWN if the unit'),
                   6: ('NO RESULT', 'NOT KNOWN'), 127: ('NO RESULT', 'NOT KNOWN'), 137: ('NO RESULT', off), 255: ('NO RESULT', 'NOT KNOWN')}
         self.ready()
         seen = set()
@@ -334,6 +336,30 @@ class Menu(unittest.TestCase):
         self.write('go', '')
         self.assertIn('Picture now: nbt-m', self.wait('DONE'))
 
+    def test_two_starts_at_once(self):
+        """run.sh from two menus at the same time: one runs, the other leaves its file alone"""
+        with open(self.d + '/bootscreen-run.sh') as f:
+            script = f.read()
+        begin = '    exec < /dev/null > $STATE'
+        self.assertIn(begin, script)
+        self.write('bootscreen-run.sh', script.replace(begin, '    sleep 0.3\n' + begin))     # between looking and writing
+        self.plan('while [ ! -e "${0%/*}/go" ]; do sleep 0.05; done; echo "OK: written"; exit 0')
+        for _ in range(3):
+            runs = [subprocess.Popen([KSH, self.d + '/bootscreen-run.sh', 'x', 'apply', 'nbt-m', 'yes']) for _ in range(4)]
+            end = time.time() + 15
+            while sum(r.poll() is None for r in runs) > 1 and time.time() < end:
+                time.sleep(0.05)
+            self.assertEqual(sorted(str(r.poll()) for r in runs), ['1', '1', '1', 'None'])
+            self.write('go', '')
+            self.assertEqual(sorted(r.wait() for r in runs), [0, 1, 1, 1])
+            os.remove(self.d + '/go')
+            with open(self.d + '/bootscreen.state') as f:
+                self.assertRegex(f.read(), r'^RUN \d+ apply nbt-m\nBEFORE 0\nOK: written\nEND 0\n$')
+        self.plan('exit 0')
+        self.write('bootscreen.state.lock', '999999999\n')                           # left by a killed one
+        self.assertEqual(subprocess.run([KSH, self.d + '/bootscreen-run.sh', 'x', 'check']).returncode, 0)
+        self.assertFalse(os.path.exists(self.d + '/bootscreen.state.lock'))
+
     def test_one_press_never_confirms(self):
         for n in range(20):
             os.makedirs(f'{self.d}/stick/packs/p{n:02}')
@@ -366,6 +392,56 @@ class Menu(unittest.TestCase):
         self.press('YES')
         self.wait('DONE')
 
+    def confirm(self):
+        self.press('Restore')
+        self.ui.t_event(0, 0, 5000, 1)
+        self.assertEqual((self.ui.t_get(2), self.rows()[0]), (0, 'Cancel'))
+
+    def nothing_started(self):
+        time.sleep(0.03)
+        self.assertEqual(len(self.calls()), 1)
+        self.assertEqual(self.lines()[0], 'Write: the original picture')            # still asks
+
+    def test_slip_while_pressing(self):
+        """a turn in the same reading as the press, or just before it, does not choose YES"""
+        self.ready()
+        self.confirm()
+        self.ui.t_event(1, 1, 5000, 1)
+        self.nothing_started()
+        self.ui.t_event(0, 0, 20, 1)
+        self.ui.t_event(-1, 0, 1000, 1)
+        self.ui.t_event(1, 0, 5000, 1)                                              # on YES, then 20 ms later the press
+        self.ui.t_event(0, 1, 20, 1)
+        self.nothing_started()
+        self.ui.t_event(0, 0, 20, 1)
+        self.ui.t_event(0, 1, 550, 1)
+        self.nothing_started()
+        self.ui.t_event(0, 0, 20, 1)
+        self.ui.t_event(1, 1, 5000, 1)                                              # a turn that does not move the cursor
+        self.nothing_started()
+        self.ui.t_event(0, 0, 20, 1)
+        self.ui.t_event(0, 1, 1000, 1)
+        self.wait('DONE')
+
+    def test_menu_held_up(self):
+        """what was turned and pressed while the screen stood still does not choose YES, however late it arrives"""
+        self.ready()
+        self.ui.t_step(100)
+        self.press('Restore')
+        for turn, push, dt in ((1, 0, 100), (0, 1, 100), (0, 0, 100)):              # right after the page came, read much later
+            self.ui.t_event(turn, push, dt, 0)
+        self.nothing_started()
+        self.assertEqual(self.ui.t_get(2), 0)
+        self.ui.t_event(1, 0, 5000, 0)                                              # YES is not on the screen yet
+        self.ui.t_event(0, 1, 2000, 0)
+        self.nothing_started()
+        self.ui.t_event(0, 0, 100, 1)
+        self.ui.t_event(0, 1, -50, 1)                                               # pressed before it was
+        self.nothing_started()
+        self.ui.t_event(0, 0, 1000, 1)
+        self.ui.t_event(0, 1, 100, 1)
+        self.wait('DONE')
+
     def test_presses_only_reach_yes_by_turning(self):
         """whatever is pressed without turning in between: nothing is written"""
         self.ready()
@@ -380,12 +456,22 @@ class Menu(unittest.TestCase):
 
     def test_recovery_test_and_restart(self):
         self.ready()
-        self.plan('echo "FPGA sector: erased"; exit 3')
+        self.plan('echo "FAILED: the FPGA sector could not be erased"; exit 3')      # perhaps half erased
+        self.press('Recovery test')
+        self.press('YES')
+        self.assertIn('DO NOT SWITCH OFF OR RESTART', self.wait('recovery test FAILED'))
+        self.assertFalse(any('Restart' in r or r == 'Close' for r in self.rows()))
+        self.run_to('exit 0', 'DONE')
+        os.remove(self.d + '/calls')
+        done = 'Recovery test: only the FPGA sector was erased.'
+        with open(HERE + '/../flash.sh') as f:
+            self.assertIn(f'left "{done}"', f.read())
+        self.plan(f'echo "{done}"; exit 3')
         self.press('Recovery test')
         self.assertTrue(any('never run on a car' in t and 'charger' in t for t in self.lines()))
         self.press('YES')
         self.wait('RECOVERY MODE IS ON')
-        self.assertEqual(self.calls()[1:], [f'{self.d}/stick/packs arm yes|'])
+        self.assertEqual(self.calls(), [f'{self.d}/stick/packs arm yes|'])
         self.assertNotIn('Recovery test (ends with original)', self.rows())
         self.press('Restart the unit')
         self.assertIn('RECOVERY MODE IS ON', self.lines())
@@ -394,7 +480,7 @@ class Menu(unittest.TestCase):
         self.press('Restart the unit')
         self.press('YES')
         self.assertEqual(self.ui.t_get(3), 2)
-        self.assertEqual(len(self.calls()), 2)
+        self.assertEqual(len(self.calls()), 1)
 
     def test_close(self):
         self.ready()

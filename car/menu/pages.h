@@ -46,6 +46,7 @@ static const char *const commands[] = {"check", "apply", "arm"};
 typedef struct {
     int running, code, cmd;
     int step;                  /* writing: 0 comparing, 1 erasing, 2 the picture, 3 the FPGA sector back. From the flasher's last such line */
+    int armed;                 /* the recovery test did erase the FPGA sector: only then is its exit code 3 a success */
     int before;                /* danger() of the runs before this one, kept by run.sh */
     char name[NAME_MAX_];      /* pack the command is about */
     char active[256];          /* "Picture: ..." of the flasher */
@@ -82,7 +83,9 @@ static struct {
     Row rows[ROWS_MAX];
     im_menu m;                 /* the cursor */
     int awake;                 /* a confirmation page takes input, see ui_knob() */
-    unsigned long moved;       /* until then: when the knob last did something, ms */
+    unsigned long moved;       /* when the knob was last turned, or the page was drawn, ms */
+    int drawn;                 /* the row that is marked on the screen, and since when */
+    unsigned long drawn_ms;
     int fresh;                 /* other rows than before: what was turned or pressed before they are shown must be dropped */
 } ui;
 
@@ -140,6 +143,7 @@ static int read_state(Run *r)
         if (starts(line, "Do not switch off, ")) r->step = 1;
         else if (starts(line, "Writing the picture.")) r->step = 2;
         else if (starts(line, "Writing the FPGA sector back.")) r->step = 3;
+        if (!strcmp(line, "Recovery test: only the FPGA sector was erased.")) r->armed = 1;
         if (starts(line, "Picture: ")) {
             strcpy(r->active, line + 9);
         } else if (starts(line, "REFUSED: ") || starts(line, "FAILED: ")) {
@@ -336,7 +340,7 @@ static void status(void)
         wrap(text);
         return;
     case 1:
-        line(TONE_BAD, "REFUSED. Nothing was written");
+        line(TONE_BAD, "REFUSED. This run wrote nothing");
         line(TONE_GOOD, "The unit starts normally");
         break;
     case 2:
@@ -345,6 +349,12 @@ static void status(void)
         line(TONE_GOOD, "The unit starts normally");
         break;
     case 3:
+        if (r->cmd == CMD_ARM && !r->armed) { /* the sector may be half erased */
+            line(TONE_BIG_BAD, "DO NOT SWITCH OFF OR RESTART");
+            line(TONE_BAD, "The recovery test FAILED. NOT KNOWN what the next start does");
+            line(TONE_BAD, "Restore the original picture now");
+            break;
+        }
         line(TONE_BIG_BAD, "RECOVERY MODE IS ON");
         line(TONE_BAD, "Next start: the recovery system");
         line(TONE_TEXT, "To end it: restore the original picture");
@@ -362,7 +372,7 @@ static void status(void)
             break;
         }
         line(TONE_BIG_BAD, "DO NOT SWITCH OFF OR RESTART");
-        line(TONE_BAD, "REFUSED. Nothing was written");
+        line(TONE_BAD, "REFUSED. This run wrote nothing");
         line(TONE_BAD, r->before == 4 ? "The picture is still broken" : "NOT KNOWN if the unit starts normally");
         break;
     default:
@@ -437,7 +447,7 @@ static void main_page(void)
         return;
     }
     if (r->code == 0 && r->cmd != CMD_CHECK) row(DO_RESTART, 0, "Restart the unit");
-    if (r->code == 3 && r->cmd == CMD_ARM) row(DO_RESTART, 0, "Restart the unit (recovery test)");
+    if (r->code == 3 && r->cmd == CMD_ARM && r->armed) row(DO_RESTART, 0, "Restart the unit (recovery test)");
     if (!bad && ui.npacks) row(DO_PACKS, 0, "Choose a picture");
     row(DO_RESTORE, 0, "Restore the original picture");
     if (r->code == 0 && ui.folder[0]) row(DO_TEST, 0, "Recovery test (ends with original)");
@@ -566,22 +576,44 @@ static void ui_choose(int n)
     ui_build(1);
 }
 
-/* One change of the knob, IM_MENU_... The first one after a new page only says where the knob is (im_events_restart).
- * A confirmation page takes nothing before the knob has been still for STILL_MS: turns can arrive after the press that opened the page (seen in
- * the emulator, the last steps of a fast turn), and they would move the cursor to YES. */
-static int ui_knob(const im_event *e, unsigned long ms)
+/* The screen now shows what is in ui, since ms. */
+static void ui_drawn(unsigned long ms)
 {
-    int r, sel = ui.m.sel, first = !ui.m.from[e->c].have;
+    if (ui.fresh) ui.moved = ms;
+    if (ui.fresh || ui.drawn != ui.m.sel) {
+        ui.drawn = ui.m.sel;
+        ui.drawn_ms = ms;
+    }
+    ui.fresh = 0;
+}
+
+/* One change of the knob, IM_MENU_... The first one after a new page only says where the knob is (im_events_restart).
+ * All times are those of the reading (e->ms), not of this call: the menu can be held up, and then many changes come at once.
+ * A confirmation page takes
+ *   nothing before the knob has been still for STILL_MS: turns can arrive after the press that opened the page (seen in the emulator, the last
+ *   steps of a fast turn), and they would move the cursor to YES,
+ *   no press together with a turn or within STILL_MS after one: a finger that slips by one step while it presses must not choose YES,
+ *   no press from before its row was marked on the screen. */
+static int ui_knob(const im_event *e)
+{
+    int r, sel = ui.m.sel, turned, still;
     if (!ui.nrows)
         return IM_MENU_NONE;
+    if (!ui.m.from[e->c].have)
+        return im_menu_feed(&ui.m, e->c, e->pos, e->push);
+    turned = e->pos != ui.m.from[e->c].last_pos;
+    still = (long)(e->ms - ui.moved) >= STILL_MS;
     r = im_menu_feed(&ui.m, e->c, e->pos, e->push);
-    if (ui.page == PAGE_CONFIRM && !ui.awake) {
-        if (first || ms - ui.moved < STILL_MS) {
-            ui.moved = ms;
+    if (ui.page == PAGE_CONFIRM) {
+        if (!ui.awake && !still) {
+            ui.moved = e->ms;
             ui.m.sel = sel;
             return IM_MENU_NONE;
         }
         ui.awake = 1;
+        if (turned) ui.moved = e->ms;
+        if (r == IM_MENU_CHOSEN && (turned || !still || ui.m.sel != ui.drawn || (long)(e->ms - ui.drawn_ms) < 0))
+            return ui.m.sel != sel ? IM_MENU_MOVED : IM_MENU_NONE;
     }
     if (r == IM_MENU_CHOSEN) ui_choose(ui.m.sel);
     return r;

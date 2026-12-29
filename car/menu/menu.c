@@ -1,6 +1,7 @@
 /* menu: the stick's menu for the CIC. stick.sh starts it from RAM next to HmiMain; nothing of it is installed.
  *
- *   menu            shows the menu. Ends with 0 = closed, 10 = the driver wants a restart (stick.sh does it), 2 = no screen
+ *   menu            shows the menu. Ends with 0 = closed, 10 = the driver wants a restart (stick.sh does it), 2 = no screen,
+ *                   11 = another menu is running
  *   menu restore    gives HmiMain the knob (from KNOB) and the screen back, in case the menu could not (stick.sh runs it after every end)
  *
  * What it shows and starts is in pages.h, the search for the knob in knob.h. Here: screen, HmiMain's memory, threads.
@@ -66,6 +67,7 @@ extern int lmgrShowDisplayables(int *cids, int n, int display);
 
 #define LOG RAM ".log"
 #define KNOB RAM ".knob"
+#define MENU RAM ".menu"     /* pid of the menu that is running */
 #define CID 300
 #define HMI_CID 256
 #define IDLE_S 120        /* no turn or press for this long: the menu closes, if ui_idle_end() */
@@ -152,6 +154,56 @@ static int as_wr(void *c, im_u32 a, const void *b, im_u32 n) {
     return r;
 }
 
+/* Is the executable of process p called name? base: where it is loaded, or 0. */
+static int exe_is(int p, const char *name, im_u32 *base) {
+    char path[40];
+    union { procfs_debuginfo i; char room[1100]; } u;
+    int fd, is = 0;
+    sprintf(path, "/proc/%d/as", p);
+    if (p <= 1 || (fd = open(path, O_RDONLY)) < 0) return 0;
+    memset(&u, 0, sizeof u);
+    if (devctl(fd, DCMD_PROC_MAPDEBUG_BASE, &u, sizeof u, 0) == EOK) {
+        const char *s;
+        u.room[sizeof u - 1] = 0;
+        s = strrchr(u.i.path, '/');
+        is = !strcmp(s ? s + 1 : u.i.path, name);
+        if (is && base) *base = (im_u32)u.i.vaddr;
+    }
+    close(fd);
+    return is;
+}
+
+/* ---- only one menu ---- */
+
+/* The menu that is running, 0 = none. A pid left by a killed one does not count, also not if another program has it now. */
+static int menu_pid(void) {
+    FILE *f = fopen(MENU, "r");
+    int pid = 0;
+    if (!f) return 0;
+    if (fscanf(f, "%d", &pid) != 1) pid = 0;
+    fclose(f);
+    return exe_is(pid, "bootscreen-menu", 0) ? pid : 0;
+}
+
+/* 0 = this is the only menu. */
+static int menu_lock(void) {
+    int i, fd;
+    char text[16];
+    for (i = 0; i < 3; i++) {
+        if ((fd = open(MENU, O_WRONLY | O_CREAT | O_EXCL, 0666)) >= 0) {
+            sprintf(text, "%d\n", getpid());
+            write(fd, text, strlen(text));
+            close(fd);
+            usleep(300000); /* two that both removed the file of a killed menu: the last one stays */
+            return menu_pid() == getpid() ? 0 : -1;
+        }
+        usleep(300000); /* the other one may be about to write its pid */
+        if (menu_pid()) return -1;
+        unlink(MENU);
+    }
+    return -1;
+}
+
 /* The one process whose executable is HmiMain; 0 none, -1 more than one. */
 static int hmi_pid(im_u32 *base) {
     DIR *d = opendir("/proc");
@@ -159,24 +211,11 @@ static int hmi_pid(im_u32 *base) {
     int pid = 0, seen = 0;
     if (!d) { say("opendir /proc: errno %d", errno); return 0; }
     while ((e = readdir(d)) != 0) {
-        int p = atoi(e->d_name), fd;
-        char path[40];
-        union { procfs_debuginfo i; char room[1100]; } u;
-        if (p <= 1) continue;
-        sprintf(path, "/proc/%d/as", p);
-        if ((fd = open(path, O_RDONLY)) < 0) continue;
-        memset(&u, 0, sizeof u);
-        if (devctl(fd, DCMD_PROC_MAPDEBUG_BASE, &u, sizeof u, 0) == EOK) {
-            const char *s;
-            u.room[sizeof u - 1] = 0;
-            s = strrchr(u.i.path, '/');
-            if (!strcmp(s ? s + 1 : u.i.path, "HmiMain")) {
-                ++seen;
-                pid = p;
-                *base = (im_u32)u.i.vaddr;
-            }
+        int p = atoi(e->d_name);
+        if (exe_is(p, "HmiMain", base)) {
+            ++seen;
+            pid = p;
         }
-        close(fd);
     }
     closedir(d);
     return seen > 1 ? -1 : pid;
@@ -545,6 +584,7 @@ static void *sampler_main(void *arg) {
     if ((rc = pthread_setschedparam(pthread_self(), SCHED_RR, &sp)) != 0) say("knob thread: priority %d: error %d (left as it was)", KNOB_PRIO, rc);
     while (!flag_get(&s->mx, &s->stop)) {
         for (i = 0; i < s->n; i++) {
+            unsigned long ms = now_ms();
             if (im_read_knob(&s->io, &s->l, &s->c[i]) != IM_OK) {
                 int err = errno;
                 pthread_mutex_lock(&s->mx);
@@ -554,7 +594,7 @@ static void *sampler_main(void *arg) {
                 return 0;
             }
             pthread_mutex_lock(&s->mx);
-            im_events_read(&s->q, i, &s->c[i]);
+            im_events_read(&s->q, i, &s->c[i], ms);
             pthread_mutex_unlock(&s->mx);
         }
         usleep(POLL_US);
@@ -684,19 +724,17 @@ static int run(void) {
             if (r == 1) { draw = 1; idle0 = now_ms(); }
             if (r == 2 && now_ms() - draw0 >= 5000) draw = 1;
         }
-        if (draw) {
+        if (draw || ui.fresh) {
             show();
+            if (ui.fresh && knob) sampler_restart(&smp); /* what was turned or pressed before the page was there is not meant for it */
             draw0 = now_ms();
+            ui_drawn(draw0);
             draw = 0;
-        }
-        if (ui.fresh) {           /* on the screen now: what was turned or pressed before is not meant for it */
-            if (knob) sampler_restart(&smp);
-            ui.fresh = 0;
         }
         while (knob && !ui.fresh && !ui.quit && sampler_next(&smp, &e)) {
             sel = ui.m.sel;
             code = ui.nrows ? ui.rows[sel].todo : -1;
-            switch (ui_knob(&e, now_ms())) {
+            switch (ui_knob(&e)) {
             case IM_MENU_CHOSEN: say("pressed: row %d, action %d", sel, code); /* fall through */
             case IM_MENU_MOVED: draw = 1; idle0 = now_ms();
             }
@@ -719,12 +757,14 @@ static int run(void) {
 int main(int argc, char **argv) {
     int rc;
     if (argc == 2 && !strcmp(argv[1], "restore")) {
+        if (menu_pid()) return 0; /* it still needs both */
         if (lmgrComponentConnect() == 0) {
             layer_clean();
             lmgrComponentDisconnect();
         }
         return restore();
     }
+    if (menu_lock() != 0) return 11;
     say("=== menu");
     signal(SIGTERM, on_signal);
     signal(SIGINT, on_signal);
@@ -733,5 +773,6 @@ int main(int argc, char **argv) {
     rc = screen_open() == 0 ? run() : 2;
     screen_close();
     say("exit %d", rc);
+    unlink(MENU);
     return rc;
 }

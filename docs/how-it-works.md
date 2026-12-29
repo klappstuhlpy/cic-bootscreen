@@ -89,7 +89,8 @@ Details: [pack-format.md](pack-format.md).
 | 6 | Done | normal start with the new picture |
 
 The erased FPGA sector is the safety catch: while it is empty, the IPL should start the recovery system and not the broken picture. BMW's own
-programming uses the same idea: it only sets the first 4 bytes to zero. We erase the whole sector, because BMW's code can repair the 4 bytes by itself.
+programming uses the same idea. *Inferred* from its code: it only sets the first 4 bytes to zero. We erase the whole sector, because the same code can put
+these 4 bytes back by itself.
 
 *Inferred, not proven:* that a **partly** erased or written FPGA sector (power loss during step 3 or 5) also leads to the recovery system. If
 the IPL accepted a damaged FPGA image instead, a power loss at that moment could brick the unit, although the picture is complete then.

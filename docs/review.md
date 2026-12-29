@@ -46,7 +46,8 @@ the first test on hardware. Start with [how-it-works.md](how-it-works.md).
 - **Slow with many pictures.** To find the active one, about 7 MB of flash are read per pack.
 - `REFUSED` with "not known how the unit starts" (exit code 5) also shows `DO NOT SWITCH OFF OR RESTART` when nothing was written at all. Too
   careful on purpose.
-- The first turn of the knob may only wake it, and steps of the knob are ignored for 0.7 seconds after a question appears.
+- The first turn of the knob may only wake it, and the knob is ignored for 0.7 seconds after a question appears. There, a press
+  within 0.7 seconds after a turn is ignored too.
 - The menu finds the knob in the memory of `HmiMain` with instmenu's search. If it finds nothing, the menu only shows the state.
 - At most 28 pictures.
 - There is no tool here to make the flash dump, and the picture is not animated.

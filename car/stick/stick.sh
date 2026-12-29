@@ -15,25 +15,37 @@
 unset BOOT_DEV BOOT_WORK BOOT_LOCK BOOT_TOOLS
 S=/dev/shmem/bootscreen
 
-# To RAM, because the stick may be pulled. Compared: half a script must never run. Overwriting is safe while a flasher of an earlier menu
-# still runs, its shell has read it all.
+# To RAM, because the stick may be pulled. Compared: half a script must never run. What is already there and equal is left alone: it may
+# be running.
 to_ram() {
     for f; do
-        cp "$stick/BOOTSCREEN/$f" "$S-$f" && cmp "$stick/BOOTSCREEN/$f" "$S-$f" > /dev/null 2>&1 && chmod 755 "$S-$f" || return 1
+        cmp "$stick/BOOTSCREEN/$f" "$S-$f" > /dev/null 2>&1 || cp "$stick/BOOTSCREEN/$f" "$S-$f" && cmp "$stick/BOOTSCREEN/$f" "$S-$f" > /dev/null 2>&1 && chmod 755 "$S-$f" || return 1
     done
 } 2>/dev/null
 
 recovery() {
-    esys_begun() {
-        cat "$stick/packs/unit/fs0p0-head.bin" "$stick/packs/stock/fpga.bin" 2>/dev/null | cmp -l - /dev/fs0 2>/dev/null | {
-            n=0
-            while read -r at backup flash; do
-                n=$((n + 1))
-                [ "$at $flash" = "$((262144 + n)) 0" ] || n=5
-                [ $n -le 4 ] || break
-            done
-            [ $n = 4 ]
-        }
+    # How the FPGA sector differs from the unit's own one: "ours", "esys" (exactly the first 4 bytes are 0), or "unknown", if it cannot be
+    # compared or nothing differs. With the copies on the hard disk that "check" has just used: saved- or stick-, two of each sector.
+    # The other set can be an old one. So one "esys" is enough to stop.
+    sector() {
+        found=unknown
+        for o in /mnt/hbuser/bootscreen/saved- /mnt/hbuser/bootscreen/stick-; do
+            [ -s "${o}p0-head" ] && [ -s "${o}fpga.bin" ] && cmp "${o}fpga.bin" "${o}fpga.chk" > /dev/null 2>&1 || continue
+            this=$(cat "${o}p0-head" "${o}fpga.bin" 2>/dev/null | cmp -l - /dev/fs0 2>/dev/null | {
+                n=0 first=
+                while read -r at backup flash; do
+                    n=$((n + 1))
+                    first=${first:-$at}
+                    [ "$at $flash" = "$((262144 + n)) 0" ] || n=5
+                    [ $n -le 4 ] || break
+                done
+                [ $n = 4 ] && echo esys && exit
+                [ "${first:-0}" -gt 262144 ] && [ "$first" -le 524288 ] && echo ours
+            })
+            [ "$this" = esys ] && found=esys && break
+            [ "$this" = ours ] && found=ours
+        done
+        echo $found
     }
     log() { echo "$*" >> "$stick/recovery.txt"; } 2>/dev/null       # only for the driver: a pulled stick must not stop anything
     log "== recovery system. Do not switch off, do not use E-Sys, leave the stick in until the unit restarts"
@@ -51,9 +63,11 @@ recovery() {
     log "check: $code (3 = recovery mode, only then something is written)"
     [ $code = 3 ] || exit 1
     # BMW's programming does not erase the FPGA sector first, it only sets its first 4 bytes to 0 (docs/research-flash.md, section 4).
-    # Exactly that = not our doing: hands off. Every other result, also a failed comparison, goes on.
-    if esys_begun; then
-        log "the FPGA sector is as BMW's programming (E-Sys) leaves it, not as this menu does. Nothing was written"
+    # Exactly that = not our doing: hands off. The same if it cannot be compared.
+    found=$(sector)
+    if [ "$found" != ours ]; then
+        [ "$found" = esys ] && log "the FPGA sector is as BMW's programming (E-Sys) leaves it, not as this menu does. Nothing was written" ||
+            log "it could not be checked if E-Sys is programming the unit. Nothing was written"
         log "only if E-Sys is surely not programming the unit: restore by hand over telnet, see docs/safety.md, Do the recovery test first"
         exit 1
     fi
@@ -69,15 +83,16 @@ recovery() {
 }
 
 # May the unit be restarted? Only after a run that ended well, or for the recovery test. Never while the flasher runs, was killed or has left a
-# half written picture. The menu only offers it then, this is the second look.
+# half written picture. Exit code 3 of the recovery test is not enough: it is also 3 if the FPGA sector could not be erased. The menu only offers it then, this is the second look.
 restart_ok() {
     [ -e $S.lock ] || [ -e /mnt/hbuser/bootscreen/writing ] && return 1
-    run= last=
+    run= last= armed=
     while read -r a b c; do
         [ "$a" = RUN ] && run=${run:-$c}
+        [ "$a $b $c" = "Recovery test: only the FPGA sector was erased." ] && armed=yes
         last="$a $b$c"
     done < $S.state
-    [ "$last" = "END 0" ] || { [ "$last" = "END 3" ] && [ "$run" = "arm stock" ]; }
+    [ "$last" = "END 0" ] || { [ "$last" = "END 3" ] && [ "$run" = "arm stock" ] && [ -n "$armed" ]; }
 } 2>/dev/null
 
 normal() {
@@ -94,7 +109,7 @@ normal() {
         code=$?
         $S-menu restore
         case $code in
-            0) break ;;
+            0|11) break ;;                      # 11: another menu is running
             10) restart_ok || continue
                 cp $S.log "$stick/menu.txt"
                 $S-restart ;;
@@ -103,6 +118,26 @@ normal() {
     done
     cp $S.log "$stick/menu.txt"
 }
+
+# Only one of these scripts. The pid of a killed one does not count, also not if another program has it now (if pidin can tell).
+only_one() {
+    for try in 1 2 3; do
+        if ( set -C; echo $$ > $S.script ); then
+            sleep 1                             # two that both removed the file of a killed one: the last one stays
+            read -r pid < $S.script
+            [ "$pid" = $$ ]
+            return
+        fi
+        [ -s $S.script ] || sleep 1             # the other one is about to write its pid
+        pid=
+        read -r pid < $S.script
+        if kill -0 "$pid"; then
+            case $(pidin -p "$pid" -f A) in ''|*copie_scr*) return 1 ;; esac
+        fi
+        rm -f $S.script
+    done
+    return 1
+} 2>/dev/null
 
 main() {
     # cmp and chmod: /mnt/EFS_RO/opt/bin in the normal system
@@ -115,8 +150,7 @@ main() {
     done
     [ -n "$stick" ] || exit 1
     echo "$stick" > $S.stick                    # a menu that is still shown finds the stick again
-    [ -f $S.script ] && read -r pid < $S.script && kill -0 "$pid" 2>/dev/null && exit 0
-    echo $$ > $S.script
+    only_one || exit 0
     trap 'rm -f $S.script' EXIT
     if [ -f /usr/HBproject/Bootloader ]; then   # only in the recovery system
         recovery

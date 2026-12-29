@@ -50,17 +50,19 @@ Screenshots of the emulator with the fake flash described below.
 
 ## Rules the menu follows
 
-- **Nothing is written without a choice.** There is no countdown. Without a readable knob the menu shows the state and starts nothing.
+- **Nothing is written without a choice.** The only exception is [the recovery system](#in-the-recovery-system). There is no countdown. Without a readable knob the menu shows the state and starts nothing.
 - **A press without turning the knob never confirms.** Every question starts on `Cancel`. Turns and presses from before the question was on the
-  screen are dropped, and the question takes no input until the knob has been still for 0.7 seconds.
+  screen are dropped, and the question takes no input until the knob has been still for 0.7 seconds. A press does not count together with a turn, within 0.7
+  seconds after one, or if its row was not yet marked on the screen. So a slip of the knob while pressing does not choose `YES`.
 - **One flasher at a time.** While it writes, the menu shows the step (4 steps, of very different length) and has no rows. `run.sh` refuses a second run, and so does the lock of `flash.sh`.
 - **The flasher does not need the menu or the stick's script.** It is a process of its own with a lower priority than the normal screen, and
   runs from copies in RAM. It also copies the pack before it writes. If the menu crashes, it is started again, at most two times. Insert
   the stick again to see the state later. All the same, leave the stick in while it writes.
 - **The menu stays while something is wrong.** After 3, 4 or no result there is no `Close`, and it does not end when the stick is pulled. Without a warning it closes
   after two minutes without input, or when the stick is pulled.
-- **It never restarts the unit by itself.** `Restart the unit` is only there after `DONE` and after the recovery test, and asks first. The
-  script looks again: no lock, no half written picture (`/mnt/hbuser/bootscreen/writing`), and the last result is 0, or 3 from the recovery test.
+- **It never restarts the unit by itself.** `Restart the unit` is only there after `DONE` and after a recovery test that did erase the FPGA sector, and
+  asks first. The script looks again: no lock, no half written picture (`/mnt/hbuser/bootscreen/writing`), and the last result is 0, or 3 from the
+  recovery test with the line `Recovery test: only the FPGA sector was erased.`
 
 What is left on the unit: BMW's launcher keeps its decoded copy of the script, `/HBpersistence/copie_scr.sh`, as with every such stick. The flasher keeps the saved originals in
 `/mnt/hbuser/bootscreen` (about 40 MB). Everything else is in RAM and gone after a restart.
@@ -70,11 +72,12 @@ What is left on the unit: BMW's launcher keeps its decoded copy of the script, `
 | Exit code of `flash.sh` | Menu |
 |---|---|
 | 0 | `DONE` (after writing), `Picture now: ...` |
-| 1 | `REFUSED. Nothing was written` / `The unit starts normally` |
+| 1 | `REFUSED. This run wrote nothing` / `The unit starts normally` |
 | 2 | `FAILED. The new picture is not there` / `The old or the original one is` / `The unit starts normally` |
 | 3 | `RECOVERY MODE IS ON` / `Next start: the recovery system` / `To end it: restore the original picture` |
+| 3, if the recovery test could not erase the FPGA sector | `DO NOT SWITCH OFF OR RESTART` / `The recovery test FAILED. NOT KNOWN what the next start does` / `Restore the original picture now` |
 | 4 | `DO NOT SWITCH OFF OR RESTART` / `Broken picture, recovery mode is off` / `Write the original back now (row below)` |
-| 5 | `DO NOT SWITCH OFF OR RESTART` / `REFUSED. Nothing was written` / `NOT KNOWN if the unit starts normally` |
+| 5 | `DO NOT SWITCH OFF OR RESTART` / `REFUSED. This run wrote nothing` / `NOT KNOWN if the unit starts normally` |
 | 5 after 3 | `REFUSED. RECOVERY MODE IS STILL ON` / `Next start: the recovery system` |
 | 5 after 4 | like 5, with `The picture is still broken` |
 | any other, killed, not started | `DO NOT SWITCH OFF OR RESTART` / `NO RESULT from the flasher. State of the flash: NOT KNOWN` / `Read the flash again` |
@@ -101,7 +104,7 @@ restarts by itself or `recovery.txt` shows the result.
 
 **Never have this stick inserted while E-Sys programs the unit.** BMW's programming uses the same recovery system, and the script
 could write to the flash and restart the unit in the middle of it. The script does nothing if only the first 4 bytes of the FPGA sector are zero and the
-rest is intact, because that is how BMW's programming marks it (inferred, research-flash.md section 4). It does not recognise any later
+rest is intact, because that is how BMW's programming marks it (inferred, research-flash.md section 4), or if this cannot be checked. It does not recognise any later
 moment of the programming for sure. Once inserted: wait for the result, or remove the stick **and restart the unit** before you use E-Sys.
 
 ## How the unit starts the script

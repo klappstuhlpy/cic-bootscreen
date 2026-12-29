@@ -13,6 +13,7 @@ import build_stick
 
 KSH = os.environ.get('KSH_BIN') or shutil.which('mksh')
 FPGA = (b'.HDG' + bytes(range(1, 253)) * 1041)[:0x40000]
+ARMED = 'Recovery test: only the FPGA sector was erased.'
 PROGRAM = b'\x7fELF\x01\x01' + bytes(12) + b'\x2a\x00'
 
 
@@ -57,7 +58,8 @@ class Stick(unittest.TestCase):
         with self.assertRaises(SystemExit):
             build_stick.check_packs(self.t / 'packs')
 
-    def run_stick(self, recovery, check=0, apply=0, files=None, pull=False, fpga=None, menu='exit 0', argument=True, broken=False):
+    def run_stick(self, recovery, check=0, apply=0, files=None, pull=False, fpga=b'\xff' * 0x40000, menu='exit 0', argument=True, broken=False,
+                  sets=('saved-',), pidin=None):
         """the finished script with its paths moved into the temporary folder; what it called"""
         t = self.t
         shutil.rmtree(t / 'out', ignore_errors=True)
@@ -75,12 +77,15 @@ class Stick(unittest.TestCase):
         (stick / 'BOOTSCREEN/menu').write_text(f'#!{KSH}\nR={root}\necho "menu $1" >> "$T/calls"\n[ "$1" = restore ] && exit\n{menu}\n')
         if recovery:
             (root / 'usr/HBproject/Bootloader').touch()
+        if recovery:                                                                # the flasher's copies of the unit's own content
+            for name in sets:
+                old = name.startswith('old ')                                       # of another firmware
+                for part, data in (('p0-head', b'p' * 0x40000), ('fpga.bin', FPGA), ('fpga.chk', FPGA)):
+                    data = data[:-9] + b'different' if old else data
+                    (root / 'mnt/hbuser/bootscreen' / (name.split()[-1] + part)).write_bytes(data)
+            (root / 'dev/fs0').write_bytes(b'p' * 0x40000 + fpga + b'behind it')
         for name, text in (files or {}).items():
             (root / name).write_text(text)
-        if fpga is not None:                                                        # the start of the flash, and of the backup
-            (stick / 'packs/unit/fs0p0-head.bin').write_bytes(b'p' * 0x40000)
-            (stick / 'packs/stock/fpga.bin').write_bytes(FPGA)
-            (root / 'dev/fs0').write_bytes(b'p' * 0x40000 + fpga + b'behind it')
         script = build_stick.transform((stick / 'copie_scr.sh').read_bytes()).decode()
         for path in ('/usr/HBproject/', '/fs/usb', '/mnt/umass', '/mnt/hbuser', '/dev/shmem/', '/dev/fs0'):
             self.assertIn(path, script)
@@ -94,6 +99,10 @@ class Stick(unittest.TestCase):
         if broken:                                                                  # a stick that is read wrongly
             (t / 'bin/cp').write_text('#!/bin/sh\nhead -c 9 "$1" > "$2"\n')
             (t / 'bin/cp').chmod(0o755)
+        (t / 'bin/pidin').unlink(missing_ok=True)
+        if pidin:
+            (t / 'bin/pidin').write_text(f'#!/bin/sh\necho "{pidin}"\n')
+            (t / 'bin/pidin').chmod(0o755)
         (t / 'script').write_text(script)
         (t / 'calls').write_text('')
         subprocess.run([KSH, t / 'script'] + [stick] * argument, timeout=60,
@@ -118,8 +127,17 @@ class Stick(unittest.TestCase):
         self.assertEqual(self.run_stick(True, 3, fpga=bytes(4) + FPGA[4:]), ['check'])
         self.assertIn('Nothing was written', self.log)
         for fpga in (b'\xff' * 0x40000, bytes(5) + FPGA[5:], bytes(3) + FPGA[3:], bytes(4) + FPGA[4:-1] + b'x', b'\xff' * 4 + FPGA[4:],
-                     FPGA[:9] + b'\xff' * (0x40000 - 9), FPGA):
+                     FPGA[:9] + b'\xff' * (0x40000 - 9)):
             self.assertEqual(self.run_stick(True, 3, fpga=fpga), done)
+        esys = bytes(4) + FPGA[4:]
+        for sets in (['stick-'], ['old saved-', 'stick-'], ['saved-', 'old stick-']):
+            self.assertEqual(self.run_stick(True, 3, sets=sets), done)
+            self.assertEqual(self.run_stick(True, 3, sets=sets, fpga=esys), ['check'])
+        # it cannot be told: nothing to compare with, damaged copies, nothing differs, or the flash cannot be read
+        damaged = {'mnt/hbuser/bootscreen/saved-fpga.chk': 'x'}
+        for how in ({'sets': []}, {'files': damaged}, {'fpga': FPGA}, {'files': {'mnt/hbuser/bootscreen/saved-p0-head': ''}}):
+            self.assertEqual(self.run_stick(True, 3, **how), ['check'])
+            self.assertIn('could not be checked', self.log)
         for code in (0, 1, 2, 4, 5, 127):                                           # not in recovery mode, or not known: hands off
             self.assertEqual(self.run_stick(True, code), ['check'])
             self.assertIn(f'check: {code}', self.log)
@@ -136,7 +154,9 @@ class Stick(unittest.TestCase):
         self.assertEqual(self.run_stick(False, broken=True), [])
         # restart: only when the menu asks for it and the last run says that it is safe
         state, ask = 'dev/shmem/bootscreen.state', 'exit 10'
-        for text, ok in (('RUN 5 apply x\nBEFORE 0\nOK\nEND 0\n', 1), ('RUN 5 arm stock\nBEFORE 0\nEND 3\n', 1), ('', 0),
+        for text, ok in (('RUN 5 apply x\nBEFORE 0\nOK\nEND 0\n', 1), (f'RUN 5 arm stock\nBEFORE 0\n{ARMED}\nEND 3\n', 1), ('', 0),
+                         ('RUN 5 arm stock\nBEFORE 0\nFAILED: the FPGA sector could not be erased\nEND 3\n', 0),
+                         ('RUN 5 arm stock\nBEFORE 0\nEND 3\n', 0), (f'RUN 5 apply x\nBEFORE 0\n{ARMED}\nEND 3\n', 0),
                          ('RUN 5 apply x\nBEFORE 0\n', 0), ('RUN 5 apply x\nBEFORE 0\nEND 0\nmore\n', 0), ('RUN 5 arm stock\nEND 4\n', 0),
                          *((f'RUN 5 apply x\nBEFORE 0\nEND {n}\n', 0) for n in (1, 2, 3, 4, 5, 137, ''))):
             calls = self.run_stick(False, menu=ask, files={state: text})
@@ -153,6 +173,14 @@ class Stick(unittest.TestCase):
         calls = self.run_stick(False, menu='rm $R/dev/shmem/bootscreen.stick; ksh $T/script $R/mnt/umass*; '
                                            '[ -s $R/dev/shmem/bootscreen.stick ] && echo told >> $T/calls; exit 0')
         self.assertEqual(calls, ['menu restore', 'menu', 'told', 'menu restore'])
+        self.assertEqual(self.run_stick(False, menu='exit 11'), ['menu restore', 'menu', 'menu restore'])  # another menu is there
+        # the pid in the file: of a killed script, of another program now, of a script
+        lock, one = 'dev/shmem/bootscreen.script', ['menu restore', 'menu', 'menu restore']
+        self.assertEqual(self.run_stick(False, files={lock: '999999999\n'}), one)
+        self.assertEqual(self.run_stick(False, files={lock: ''}), one)
+        self.assertEqual(self.run_stick(False, files={lock: f'{os.getpid()}\n'}, pidin='bin/other'), one)
+        self.assertEqual(self.run_stick(False, files={lock: f'{os.getpid()}\n'}, pidin='ksh /HBpersistence/copie_scr.sh'), [])
+        self.assertEqual(self.run_stick(False, files={lock: f'{os.getpid()}\n'}), [])
 
 
 if __name__ == '__main__':
