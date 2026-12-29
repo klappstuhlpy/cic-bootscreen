@@ -31,7 +31,8 @@ There is no ready-made download: the pictures are packed on your PC, from the fl
 - Saves the original, writes, compares, and shows the steps while it works.
 - Restores the original picture.
 - If power fails while it writes, the unit should start its recovery system, and the same stick should restore the original there. Do not rely on
-  it blindly: the menu has a recovery test for exactly this.
+  it blindly: run the recovery test in the menu first. It checks only that the recovery system starts and restores,
+  not every way a write can be interrupted.
 
 ![BMW M picture drawn by the car's layermanager in the emulator](docs/images/layermanager-bmw-m.png)
 
