@@ -16,3 +16,8 @@ This writes `packs/stock` (the original) and one pack per picture. A folder mean
 Backups and packs contain BMW data: keep them out of git and do not share them. Format: [docs/pack-format.md](docs/pack-format.md).
 
 Tests: `python -m unittest discover -s pc`. Set `CIC_FS0` (and `CIC_NBT`) to include your real backup and pictures.
+
+## App and stick
+
+A CFW app on the unit lists the packs, writes one after a confirmation and restores the original. How to build the stick, how to use it and
+what is proven: [docs/app.md](docs/app.md). The script that writes the flash: [docs/flasher.md](docs/flasher.md).
