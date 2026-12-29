@@ -2,12 +2,25 @@
 
 Boot picture changer for the BMW CIC HIGH, from a USB stick: NBT pictures or any picture of your own. No plugin framework, no coding. Plug in the
 stick, and its own menu comes up on the screen. Turn the iDrive knob to choose, press to confirm. Nothing is written without your choice
-and a confirmation.
+and a confirmation. One exception, which you agree to with every confirmation: if the unit was interrupted and starts its recovery system, the
+stick writes the **original** picture back by itself.
 
 ![Menu of the stick](docs/images/menu.png)
 
-> **Never run on a real unit. It can brick the unit.** All evidence comes from tests on the PC and in an emulator. Read
-> [Risk, recovery test and rules](docs/safety.md) before you try it. All screenshots here are from the emulator, with a fake flash.
+> **Danger: this can brick the unit.** It writes to the flash that the unit starts from. If the power fails or something goes wrong while it
+> writes, the unit may not start any more. If the recovery system does not start either, only the serial console or a chip programmer is
+> left. Read [Risk, recovery test and rules](docs/safety.md) first, connect a charger, and do the recovery test before you write a picture.
+
+## Supported cars
+
+| Car | Unit | Software | Status |
+|---|---|---|---|
+| BMW X3 F25 | CIC HIGH | 1123S Build 46 (HMI B1107-501-1123S) | **car test pending**, only run in the emulator so far |
+| everything else | | | not tested |
+
+In every case the pictures must be packed from a flash dump of **that same unit**. If the flash differs from
+that dump, nothing is written.
+What was tested, and how: [docs/review.md](docs/review.md).
 
 There is no ready-made download: the pictures are packed on your PC, from the flash backup of **your** unit. They contain BMW data, do not share them.
 
@@ -17,8 +30,8 @@ There is no ready-made download: the pictures are packed on your PC, from the fl
 - Compares the flash with your backup first. Does not write if anything is different.
 - Saves the original, writes, compares, and shows the steps while it works.
 - Restores the original picture.
-- If power fails while it writes, the unit should start its recovery system, and the same stick should restore the original there. **Untested on a
-  unit**, so there is a recovery test for it in the menu.
+- If power fails while it writes, the unit should start its recovery system, and the same stick should restore the original there. Do not rely on
+  it blindly: the menu has a recovery test for exactly this.
 
 ![BMW M picture drawn by the car's layermanager in the emulator](docs/images/layermanager-bmw-m.png)
 
@@ -57,7 +70,7 @@ menu: Linux or WSL, Docker, the QNX 6.3.2 SDK and the Docker image `bmw-cic-sh4-
 
 1. Connect a charger, keep the ignition on, and wait until the CIC is fully up. The menu cannot keep the unit awake.
 2. Plug in the stick. The menu comes up and first reads the flash. This takes some minutes, nothing is written.
-3. `Choose a picture`, choose one, then turn to `YES, write it now` and press.
+3. `Choose a picture`, choose one, then turn to `YES, write it now`, wait a second and press.
 4. Wait for `DONE`. **Do not switch off, do not restart, leave the stick in.**
 5. `Restart the unit`.
 
@@ -65,6 +78,9 @@ menu: Linux or WSL, Docker, the QNX 6.3.2 SDK and the Docker image `bmw-cic-sh4-
 |---|---|
 | ![List of pictures](docs/images/menu-list.png) | ![Confirmation](docs/images/menu-confirm.png) |
 | ![Writing](docs/images/menu-running.png) | ![Done](docs/images/menu-done.png) |
+| ![Recovery test](docs/images/menu-recovery-test.png) | ![Recovery mode is on](docs/images/menu-recovery-mode.png) |
+
+*The menu in the emulator, 1280x480. Last row: the recovery test.*
 
 **Follow the screen.** While it says `DO NOT SWITCH OFF OR RESTART`, do exactly that, and do not plug in another stick. What each message
 means: [docs/menu.md](docs/menu.md#what-the-menu-says). **Never have this stick inserted while E-Sys programs the unit.**
