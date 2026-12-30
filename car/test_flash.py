@@ -448,7 +448,11 @@ class Flash(unittest.TestCase):
             new_disk = target != 'two'                          # the last one with the originals saved by an earlier run
             if not new_disk:
                 self.run_sh('apply', 'one', 'yes')
-            self.reset(start, new_disk)
+            def again():                                        # the same disk every time, or the numbers of the tool calls shift
+                self.reset(start, new_disk)
+                if not new_disk:
+                    put(self.dir + '/hdd/active', b'one\n')     # the name written last
+            again()
             self.assertEqual(self.run_sh('apply', target, 'yes'), 0, self.out)
             full = dict(self.calls)
             faults = ['%s:%d:%s' % (k, n, w) for k, w in (('any', 'off'), ('erase', 'half'), ('write', 'half'))
@@ -456,7 +460,7 @@ class Flash(unittest.TestCase):
             seen = set()
             for fault in faults:
                 with self.subTest(start=start, target=target, fault=fault):
-                    self.reset(start, new_disk)
+                    again()
                     self.assertEqual(self.run_sh('apply', target, 'yes', fault=fault), -signal.SIGKILL, self.out)
                     seen.add(self.starts())
                     self.kill_lock()
