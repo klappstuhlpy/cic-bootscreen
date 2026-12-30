@@ -25,7 +25,7 @@ class Verify(unittest.TestCase):
             s.build(t / 'packs', t / 'menu', t / 'stick')
             self.assertEqual(v.verify(t / 'stick', t / 'FS0.IMG'), ['pic', 'stock'])
             for name in ('copie_scr.sh', 'BOOTSCREEN/flash.sh', 'packs/unit/fs0p2-head.bin', 'packs/unit/fs0p4.bin',
-                         'packs/stock/fpga.bin', 'packs/pic/patched.bin', 'packs/pic/original.bin'):
+                         'packs/stock/fpga.bin', 'packs/stock/fpga-notag.bin', 'packs/pic/patched.bin', 'packs/pic/original.bin'):
                 with self.subTest(name):
                     path = t / 'stick' / name
                     good = path.read_bytes()

@@ -16,6 +16,7 @@ OUT/
     patched.bin         0x0680000..0x073ffff  786432 bytes, what to write (in stock/ equal to original.bin)
     patched.chk         second copy of patched.bin, to detect a damaged stick
     fpga.bin            0x0040000..0x007ffff  262144 bytes, FPGA sector: erased to arm the recovery, then written back
+    fpga-notag.bin      stock/ only: fpga.bin with its first 4 bytes 0xff. Written first, the 4 bytes `.HDG` last
 ```
 
 Addresses are chip offsets in `/dev/fs0`. All ranges are whole 256 KiB erase sectors.

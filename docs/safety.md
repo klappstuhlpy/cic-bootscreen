@@ -7,8 +7,9 @@
 The picture is inside the boot image in the flash. If that part is half written and the unit starts from it, the unit will probably
 hang or restart again and again. It does not switch to its recovery system by itself in that case.
 
-So the flasher first erases the FPGA sector. From then on a start should lead to BMW's recovery system. It puts that sector back only when the
-new picture has been compared with the flash. If power fails in between: start the unit, insert the stick, and it should restore the original
+So the flasher first clears the FPGA sector's tag and erases that sector. From then on a start should lead to BMW's recovery system. It puts that sector back only when the
+new picture has been compared with the flash. The tag is cleared before every erase of that sector and written last, so it never stands in front of a half erased or half written one.
+If power fails in between: start the unit, insert the stick, and it should restore the original
 from the recovery system. A stick that is already inserted at the start is not run (BMW's
 launcher ignores the first seconds, read from its code): pull it and insert it again.
 

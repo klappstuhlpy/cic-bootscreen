@@ -58,9 +58,10 @@ recovery() {
         log "cannot copy from the stick. Nothing was done"
         exit 1
     }
-    # A recovery test was started: 4 zero bytes are then ours. The mark counts once, so that it cannot be left over for a later E-Sys run.
+    # The flasher was clearing the tag (recovery test, or before an erase): 4 zero bytes are then ours. The flasher removes the mark as soon
+    # as they are gone, so that it cannot be left over for a later E-Sys run.
     tagtest=
-    [ -f /mnt/hbuser/bootscreen/tagtest ] && tagtest=yes && rm -f /mnt/hbuser/bootscreen/tagtest && sync 2>/dev/null
+    [ -f /mnt/hbuser/bootscreen/tagtest ] && tagtest=yes
     ksh $S-flash.sh "$stick/packs" check < /dev/null > /dev/null 2>&1
     code=$?
     log "check: $code (3 = recovery mode, only then something is written)"
@@ -75,6 +76,8 @@ recovery() {
     # BMW's programming does not erase the FPGA sector first, it only sets its first 4 bytes to 0 (docs/research-flash.md, section 4).
     # Exactly that = not our doing: hands off. The same if it cannot be compared.
     found=$(sector)
+    # cut off in the middle of a picture write: the picture has to be written
+    [ "$found" = esys ] && [ -n "$tagtest" ] && [ -f /mnt/hbuser/bootscreen/writing ] && found=ours
     if [ "$found" = esys ] && [ -n "$tagtest" ]; then
         log "recovery test: writing the FPGA sector back"
         ksh $S-flash.sh "$stick/packs" untest yes < /dev/null > /dev/null 2>&1

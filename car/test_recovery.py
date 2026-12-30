@@ -163,9 +163,11 @@ class Recovery(t.Flash):
 
     # ------------------------------------------------------------
     def test_cut_inside_every_operation(self):
-        """apply: erase 1 = FPGA sector, 2-4 = picture, 5 = FPGA again before its write; write 1 = picture, 2 = FPGA sector"""
+        """apply: erase 1 = FPGA sector, 2-4 = picture, 5 = FPGA again; the writes are listed below"""
         erases = [(n, b, s) for n in range(1, 6) for b in (1, 3, 4, 5, t.S // 2, t.S - 1) for s in ('zero', 'rand')]
-        writes = [(1, b) for b in (0, 1, t.S, 2 * t.S + 1, 3 * t.S - 1)] + [(2, b) for b in (0, 1, 3, 4, 5, t.S // 2, t.S - 1)]
+        # write 1 = tag cleared, 2 = picture, 3 = tag cleared again, 4 = FPGA sector without tag, 5 = tag
+        writes = [(n, b) for n in (1, 3, 5) for b in range(5)] + [(2, b) for b in (0, 1, t.S, 2 * t.S + 1, 3 * t.S - 1)] + [
+            (4, b) for b in (0, 1, 3, 4, 5, t.S // 2, t.S - 1)]
         refused, header_alone = [], []
         for cut in ['erase:%d:%d:%s' % c for c in erases] + ['write:%d:%d:-' % c for c in writes]:
             with self.subTest(cut=cut):
@@ -184,10 +186,10 @@ class Recovery(t.Flash):
                 else:
                     refused.append(cut)
                     self.assertIn('E-Sys', self.log())
-        # Known: exactly 4 zero bytes at the start look like BMW's programming; the stick then leaves the flash alone.
-        self.assertEqual(refused, ['erase:1:4:zero'])
-        # The FPGA write starts with the tag: a cut leaves ".HDG" in front of a truncated FPGA image.
-        self.assertEqual(header_alone, ['write:2:%d:-' % b for b in (4, 5, t.S // 2, t.S - 1)])
+        # Also a cut that leaves exactly 4 zero bytes, which looks like BMW's programming: the mark tells the stick that they are ours.
+        self.assertEqual(refused, [])
+        # The tag is cleared before every erase and written last: never ".HDG" in front of a damaged FPGA image.
+        self.assertEqual(header_alone, [])
 
     def test_cut_again_during_recovery(self):
         for first in ('erase:3:131072:rand', 'write:2:131072:-'):

@@ -166,6 +166,7 @@ def pack(root, name, img, patched):
     put(root + '/%s/patched.bin' % name, patched)
     put(root + '/%s/patched.chk' % name, patched)
     put(root + '/%s/fpga.bin' % name, img[0x40000:0x80000])
+    put(root + '/%s/fpga-notag.bin' % name, b'\xff' * 4 + img[0x40004:0x80000])
     put(root + '/%s/manifest.txt' % name, ('format=1\nname=%s\noriginal_sha256=0\n' % name).encode())
 
 
@@ -276,7 +277,7 @@ class Flash(unittest.TestCase):
         self.assertTrue(os.path.exists(self.dir + '/hdd/tagtest'))
         self.assertEqual(self.run_sh('check'), 3, self.out)
         self.assertEqual(self.run_sh('apply', 'stock', 'yes'), 0, self.out)
-        self.assertEqual((self.calls['erase'], self.calls['write']), (5, 8))        # the whole sector first, the picture too
+        self.assertEqual((self.calls['erase'], self.calls['write']), (5, 11))        # the whole sector first, the picture too
         self.assertTrue(self.flash() == bytes(self.img))
         self.assertFalse(os.path.exists(self.dir + '/hdd/tagtest'))
 
@@ -295,7 +296,7 @@ class Flash(unittest.TestCase):
                 self.assertEqual(self.run_sh('arm', 'yes'), 3, self.out)
                 self.assertTrue(os.path.exists(self.dir + '/lock.cmp'))
                 self.assertEqual(self.run_sh('untest', 'yes'), 0, self.out)
-                self.assertEqual((self.calls['erase'], self.calls['write']), (1, 2))
+                self.assertEqual((self.calls['erase'], self.calls['write']), (1, 4))       # tag cleared, sector, tag
                 self.assertEqual(self.starts(), name)
                 self.assertEqual(self.run_sh('untest', 'yes'), 0, self.out)
                 self.assertNotIn('write', self.calls)
@@ -399,11 +400,11 @@ class Flash(unittest.TestCase):
         self.refused('apply', 'one', 'yes', text='unknown')
 
     def test_no_space(self):
-        for n in [*range(1, 8), *range(9, 35)]:                 # 17 originals from the stick, 4 of the pack, 9 saved, 4 next
+        for n in [*range(1, 9), *range(10, 37)]:                # 18 originals from the stick, 4 of the pack, 10 saved, 4 next
             with self.subTest(n):
                 self.reset()
-                self.refused('apply', 'one', 'yes', fault='cp:%d:full' % n, rc=1 if n > 17 else 5)
-        for n in (8, 35):                                       # second copy of the FPGA sector: another pack is tried. 35: the report
+                self.refused('apply', 'one', 'yes', fault='cp:%d:full' % n, rc=1 if n > 18 else 5)
+        for n in (9, 37):                                       # second copy of the FPGA sector: another pack is tried. 37: the report
             self.reset()
             self.assertEqual(self.run_sh('apply', 'one', 'yes', fault='cp:%d:full' % n), 0, self.out)
 
@@ -476,7 +477,15 @@ class Flash(unittest.TestCase):
 
     def test_picture_breaks_at_the_end(self):
         """the last comparison finds the FPGA sector good and the picture broken"""
-        flip = 'write:7:flip'
+        # writes: 1 tag cleared, 2-7 picture, 8 tag cleared, 9-10 sector without tag, 11 tag. 12-14: the next three clears
+        flip = 'write:11:flip'
+        dead = ',write:12-14:error'                             # the tag cannot be cleared either: it stays good
+        with self.subTest('FPGA sector cannot be erased, its tag can be cleared: left in recovery mode'):
+            self.assertEqual(self.run_sh('apply', 'one', 'yes', fault=flip + ',erase:6-9999:error'), 3, self.out)
+            self.assertEqual(self.starts(), 'recovery')
+            self.assertEqual(self.run_sh('apply', 'one', 'yes'), 0, self.out)
+            self.assertEqual(self.starts(), 'one')
+        self.reset()
         with self.subTest('erase works: recovery mode again'):
             self.assertEqual(self.run_sh('apply', 'one', 'yes', fault=flip), 3, self.out)
             self.assertEqual(self.starts(), 'recovery')
@@ -484,14 +493,15 @@ class Flash(unittest.TestCase):
             self.assertEqual(self.starts(), 'one')
         with self.subTest('FPGA sector cannot be erased: stock written without recovery mode'):
             self.reset()
-            self.assertEqual(self.run_sh('apply', 'one', 'yes', fault=flip + ',erase:6-8:error'), 2, self.out)
+            self.assertEqual(self.run_sh('apply', 'one', 'yes', fault=flip + ',erase:6-8:error' + dead), 2, self.out)
             self.assertEqual(self.starts(), 'stock')
             self.assertNotIn('LEFT IN', self.out)
         with self.subTest('nothing can be erased'):
+            first = ',write:1-3:error'                          # the three tag clears of the next run
             for again, fault, rc, picture in (('stock', None, 0, 'stock'), ('one', None, 0, 'one'),
-                                              ('stock', 'erase:1-3:error', 0, 'stock'), ('one', 'erase:1-3:error', 2, 'stock')):
+                                              ('stock', 'erase:1-3:error' + first, 0, 'stock'), ('one', 'erase:1-3:error' + first, 2, 'stock')):
                 self.reset()
-                self.assertEqual(self.run_sh('apply', 'one', 'yes', fault=flip + ',erase:6-9999:error'), 4, self.out)
+                self.assertEqual(self.run_sh('apply', 'one', 'yes', fault=flip + ',erase:6-9999:error' + dead), 4, self.out)
                 self.assertIn('DO NOT SWITCH OFF', self.out)
                 self.assertNotIn('LEFT IN', self.out)
                 self.refused('check', text='BROKEN', rc=4)
@@ -550,7 +560,7 @@ class Flash(unittest.TestCase):
         """power off before the first erase of the next run: the picture in the flash is still known"""
         self.run_sh('apply', 'one', 'yes')
         shutil.rmtree(self.packs + '/one')
-        self.run_sh('apply', 'two', 'yes', fault='erase:1:off')
+        self.run_sh('apply', 'two', 'yes', fault='write:1:off')
         self.kill_lock()
         self.assertEqual(self.starts(), 'one')
         self.assertEqual(self.run_sh('check'), 0, self.out)
@@ -558,7 +568,7 @@ class Flash(unittest.TestCase):
 
     def broken_picture(self):
         self.reset()
-        self.assertEqual(self.run_sh('apply', 'one', 'yes', fault='write:7:flip,erase:6-9999:error'), 4, self.out)
+        self.assertEqual(self.run_sh('apply', 'one', 'yes', fault='write:11:flip,erase:6-9999:error,write:12-14:error'), 4, self.out)
 
     def test_not_surely_broken(self):
         """the copies of the picture written last are damaged: nobody knows if the one in the flash is complete"""
@@ -570,9 +580,8 @@ class Flash(unittest.TestCase):
 
     def test_arm_never_writes_the_picture(self):
         self.broken_picture()
-        self.assertEqual(self.run_sh('arm', 'yes', fault='erase:1-3:error'), 4, self.out)
-        self.assertEqual(self.calls['erase'], 3)
-        self.assertNotIn('write', self.calls)
+        self.assertEqual(self.run_sh('arm', 'yes', fault='erase:1-3:error,write:1-3:error'), 4, self.out)
+        self.assertEqual((self.calls['erase'], self.calls['write']), (3, 3))            # the three tag clears only
         self.assertEqual(self.run_sh('arm', 'yes'), 3, self.out)
         self.assertEqual(self.starts(), 'recovery')
         self.broken_picture()

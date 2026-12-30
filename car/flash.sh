@@ -10,8 +10,8 @@
 # complete and the unit starts normally, 3 the unit is LEFT IN RECOVERY MODE, 4 the picture is BROKEN and recovery mode is off,
 # 5 refused, nothing written, and it is not known how the unit starts.
 #
-# Write order (docs/research-flash.md): erase the FPGA sector (from then on a start leads to the recovery system), write and compare
-# the splash sectors, and only then write the FPGA sector back. What to do is always read from the flash, never from a saved state,
+# Write order (docs/research-flash.md): clear the FPGA tag, erase the FPGA sector (from then on a start leads to the recovery system), write
+# and compare the splash sectors, only then write the FPGA sector back, and its tag last. The tag is so never valid over a half sector. What to do is always read from the flash, never from a saved state,
 # so after any interruption the same command continues.
 # Whole file is functions, so that the shell has read all of it before anything starts: the stick may be pulled later.
 
@@ -140,9 +140,9 @@ marked() {
 # the recovery system may then put them back by itself, and so can the stick. Only with a complete picture in the flash: with a half
 # written one that repair would start it, so a picture write always erases the whole sector (arm).
 mark() {
-    print -n '\0000\0000\0000\0000' > "$W/zero4" && ( : > "$W/tagtest" ) 2>/dev/null || refuse "cannot write to $W (disk full?)"
+    ( : > "$W/tagtest" ) 2>/dev/null || refuse "cannot write to $W (disk full?)"
     sync 2>/dev/null
-    flash -a 40000 -f "$W/zero4"
+    flash -a 40000 -f "$LOCK.zero4"
     marked "$CUR" && return 0
     at "$CUR" "${O}fpga.chk"
     rm -f "$W/tagtest"
@@ -151,9 +151,19 @@ mark() {
     exit 2
 }
 
+# Every erase of the FPGA sector: the tag is cleared first, so that an erase which is cut off cannot leave it in front of a damaged FPGA
+# image. 4 zero bytes look like E-Sys to the stick, so the mark that they are ours goes on the disk before them.
+# ponytail: the zeros are not compared, the erase follows anyway; if they could not be written, the erase hardly can.
+erase_fpga() {
+    ( : > "$W/tagtest" ) 2>/dev/null
+    sync 2>/dev/null
+    flash -a 40000 -f "$LOCK.zero4"
+    flash -a 40000 -e 40000
+}
+
 arm() {
     for try1 in 1 2 3; do
-        flash -a 40000 -e 40000
+        erase_fpga
         at "${O}stock.bin" "${O}blank"
         [ $POS -ge $SPLASH1 ] && return 0
         say "Erasing the FPGA sector: not empty, try $try1"
@@ -173,11 +183,15 @@ splash() {
 }
 
 # disarm SPLASH: write the FPGA sector back. Erases it first in every case: an erase that was cut off can look complete.
+# The sector is written with an empty tag, and only if it and the picture then compare equal, the tag.
 disarm() {
     for try1 in 1 2 3; do
-        flash -a 40000 -d -f "${O}fpga.bin"
+        erase_fpga
+        flash -a 40000 -f "${O}fpga.notag"
+        at "$1" "${O}fpga.notag"
+        [ $POS = $END ] && flash -a 40000 -f "$LOCK.tag"
         at "$1" "${O}fpga.chk"
-        [ $POS = $END ] && return 0
+        [ $POS = $END ] && { rm -f "$W/tagtest"; return 0; }
         say "Writing the FPGA sector: not equal, try $try1"
         [ $POS -ge $SPLASH1 ] && break          # FPGA good but picture not: the one state that must not stay
     done
@@ -224,7 +238,7 @@ original_back() {
 #   saved-   checked, and it matched this flash. Written before the first erase. Only replaced if it no longer passes the checks and the
 #            comparison with the flash, and only by a set that does. As long as it is good, the stick is not needed for "apply stock".
 #   stick-   fresh copy from the stick, may be damaged
-SET="p0-head p0-tail p2-head p4 blank fpga.bin fpga.chk stock.bin stock.chk"
+SET="p0-head p0-tail p2-head p4 blank fpga.bin fpga.chk fpga.notag stock.bin stock.chk"
 
 copy() { cp "$P/$1" "$2" || { WHY="cannot copy $1 to $W (missing, damaged stick or disk full)"; return 1; }; }
 same() { cmp "$1" "$2" > /dev/null 2>&1 || { WHY=$3; return 1; }; }
@@ -243,7 +257,8 @@ pack_ok() {
 from_stick() {
     pack_ok stock || { WHY="the pack stock is missing"; return 1; }
     copy unit/fs0p0-head.bin "${O}p0-head" && copy unit/fs0p0-tail.bin "${O}p0-tail" && copy unit/fs0p2-head.bin "${O}p2-head" &&
-        copy unit/fs0p4.bin "${O}p4" && copy stock/fpga.bin "${O}fpga.bin" && copy stock/original.bin "${O}stock.bin" &&
+        copy unit/fs0p4.bin "${O}p4" && copy stock/fpga.bin "${O}fpga.bin" &&
+        copy stock/fpga-notag.bin "${O}fpga.notag" && copy stock/original.bin "${O}stock.bin" &&
         copy stock/patched.chk "${O}stock.chk" || return 1
     # Second copy of the FPGA sector: from another pack. A damaged file must not pass as "the FPGA sector in the flash is broken".
     for d in "$NAME" "$P"/*; do
@@ -260,9 +275,23 @@ from_stick() {
     done
 }
 
+# cmp -l: exactly the 4 bytes of the tag differ, and are empty in the second file
+notag_ok() {
+    cmp -l "${O}fpga.bin" "${O}fpga.notag" 2>&1 | {
+        n=0
+        while read -r p a b; do
+            n=$((n + 1))
+            [ "$p $b" = "$n 377" ] || exit 1
+        done
+        [ $n = 4 ]
+    }
+}
+
 set_ok() {
     same "${O}fpga.bin" "${O}fpga.chk" "the two copies of the FPGA sector differ" &&
         same "${O}stock.bin" "${O}stock.chk" "the two copies of the original picture differ" || return 1
+    WHY="the FPGA sector without its tag does not fit the FPGA sector"
+    notag_ok || return 1
     WHY="the empty sector is not empty"          # compared with itself one byte later: all bytes are the same, and the first is 0xff
     [ -z "$({ print -n '\0377'; cat "${O}blank"; } 2>/dev/null | cmp - "${O}blank" 2>/dev/null)" ] || return 1
     WHY="the FPGA sector or the original picture has a wrong size"
@@ -375,6 +404,7 @@ main() {
             refuse "cannot copy cmp to RAM"
     fi
     cmp() { "$LOCK.cmp" "$@"; }
+    print -n '\0000\0000\0000\0000' > "$LOCK.zero4" && print -n .HDG > "$LOCK.tag" || refuse "cannot write to RAM"
     for t in cat cp rm flashit; do command -v $t > /dev/null || refuse "$t not found on this unit"; done
     originals
     say "FPGA sector: $STATE"

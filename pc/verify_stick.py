@@ -38,6 +38,7 @@ def verify(stick, dump=None):
     fpga, original = ((packs / 'stock' / f'{n}.bin').read_bytes() for n in ('fpga', 'original'))
     need(fpga[:4] == b'.HDG' and len(fpga) == b.SECTOR, 'stock/fpga.bin is not the FPGA sector')
     copy_at = b.FPGA_COPY - (b.FPGA + b.SECTOR)
+    need((packs / 'stock' / 'fpga-notag.bin').read_bytes() == b'\xff' * 4 + fpga[4:], 'stock/fpga-notag.bin does not fit fpga.bin')
     need(unit['fs0p0-tail.bin'][copy_at:copy_at + b.SECTOR] == fpga, 'stock/fpga.bin differs from its recovery copy')
     need(b.unpack(unit['fs0p4.bin'], b.EMERGENCY - b.UNIT['fs0p4.bin'][0]).mark == 3, 'no recovery system in unit/fs0p4.bin')
     stock = b.unpack(head + original, 0)

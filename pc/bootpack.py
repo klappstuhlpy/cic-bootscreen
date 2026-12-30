@@ -256,6 +256,8 @@ def build(backup, out, sources):
     for path, data in parts.items():
         write(path, data)
     write_pack(out / "stock", flash, flash[START:END])
+    # the FPGA sector with an empty tag: the flasher writes it first and the tag last (docs/flasher.md)
+    write(out / "stock" / "fpga-notag.bin", b"\xff" * 4 + flash[FPGA + 4:FPGA + SECTOR])
     print("stock")
     for name, path in pictures.items():
         with Image.open(path) as picture:

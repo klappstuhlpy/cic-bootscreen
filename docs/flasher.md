@@ -34,7 +34,9 @@ stick may be pulled after the first erase, nothing else is read from it then.
    The picture must be stock, one of the packs on the stick, or one that this script wrote (copies on the hard disk). Otherwise it refuses.
 3. Saves the good set on the hard disk, if it came from the stick, and copies of the picture in the flash (`last.bin`) and of the
    one to write (`next.*` and `next2.*`, two pairs).
-4. Erases the FPGA sector 0x40000-0x7ffff and compares that it is empty. A start now leads to the recovery system. For a picture write always the
+4. Before every erase of the FPGA sector, sets the 4 bytes of the tag `.HDG` at 0x40000 to 0, so that an erase which is cut off
+   cannot leave the tag in front of a damaged FPGA image. The file `tagtest` marks the zeros as its own: after a cut there the stick
+   writes only the sector back, or the picture if a picture write was under way (file `writing`). Erases the FPGA sector 0x40000-0x7ffff and compares that it is empty. A start now leads to the recovery system. For a picture write always the
    whole sector, never only its header: BMW's recovery system can repair a header by itself (research-flash.md, section 4), and the next
    start would then run a half written picture.
    `arm` (the recovery test) is the exception: the picture is complete, so it only sets the 4 bytes of the tag `.HDG` at 0x40000 to 0,
@@ -42,7 +44,8 @@ stick may be pulled after the first erase, nothing else is read from it then.
    back (it knows the mark is its own by the file `tagtest` in the working folder). Stops here, exit code 3.
 5. Makes the file `writing` (removed at every good end, and when a later run finds a complete picture and a good FPGA sector).
    Erases and writes 0x680000-0x73ffff, compares. Three tries, then the original picture, three tries.
-6. Only if step 5 compared equal: erases and writes the FPGA sector, compares everything again from 0 to 0x73ffff.
+6. Only if step 5 compared equal: erases the FPGA sector, writes it with the tag left empty (`fpga-notag.bin`), compares, and only then
+   writes the tag. Compares everything again from 0 to 0x73ffff.
    If the picture is not equal in this last comparison, the FPGA sector is erased again (exit code 3). If that fails three times, the
    original picture is written without recovery mode, three tries: exit code 2 or 0, or 4 if this fails too. That is only done by `apply`
    and only if the picture is surely half written, see below. `arm` never writes the picture.
@@ -107,8 +110,10 @@ driver options of the recovery system were run. The hard disk was replaced by RA
   before anything has changed, and so would a protected first picture sector (0x680000), after the FPGA sector is written back. **A
   protected second or third picture sector (0x6c0000, 0x700000) ends with 3 and stays there:** `flashit -d` erases all sectors before
   it writes, so neither the flasher nor the recovery stick can put the first sector back (`car/test_recovery.py`, fake flash).
-- That a **partly** written or erased FPGA sector always makes the FPGA load fail: it follows from the load check in the IPL, not tested.
-  If it is wrong, a power loss at that moment can brick the unit. BMW's own programming has a similar window when it writes the sector back.
+- That an FPGA sector without its tag always makes the unit start the recovery system: it follows from the load check in the IPL, not
+  tested on a unit. The flasher clears the tag before every erase and writes it last, so a half erased or half written sector never has one.
+- A FPGA sector that can no longer be erased but can still be programmed stays without its tag: the unit is then left in recovery mode for
+  good. That needs a flash fault in the middle of a run.
 - That E-Sys can repair a unit that was left in recovery mode. It must also program the FPGA unit, see research-flash.md, section 4.
 - If the last comparison finds a broken picture, the FPGA sector then cannot be erased three times, and the original picture cannot be written
   three times either, nothing protects the next start (exit code 4). A power loss during that repair is not protected either.
