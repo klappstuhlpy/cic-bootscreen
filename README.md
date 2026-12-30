@@ -122,8 +122,11 @@ part: [flasher](docs/flasher.md#tests), [menu](docs/menu.md#tests).
 
 Made by [klappstuhlpy](https://github.com/klappstuhlpy).
 
-This project uses or builds on the work of others. None of them has reviewed or endorsed it.
+This project uses or builds on the work of others. None of them endorses it.
 
+- [isaacrivas10](https://github.com/isaacrivas10): reviewed the recovery design and found how to make it safer
+  ([issue #1](https://github.com/klappstuhlpy/cic-bootscreen/issues/1)). Also
+  [bmw-cic-emulator](https://github.com/isaacrivas10/bmw-cic-emulator), used for the emulator tests.
 - jmalm ([josemalm32](https://github.com/josemalm32)) and scrypt_tokens: instmenu, the install menu of the CarPlay stick. The menu here is built
   from it. Also josemalm32's [AAPlugin](https://github.com/josemalm32/bmw-cic-androidauto): the screen code in instmenu, the encoding of the start
   script and the way to restart the unit.
