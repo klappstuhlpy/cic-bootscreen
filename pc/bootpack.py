@@ -237,7 +237,7 @@ def build(backup, out, sources):
     flash = backup.read_bytes()
     check_flash(flash)
     pictures = {}
-    for source in sources:
+    for source in sources or [Path(__file__).resolve().parent.parent / "bootscreens" / "nbt"]:
         paths = sorted(source.glob("eva_splash_*.png")) if source.is_dir() else [source]
         if not paths:
             raise Refused(f"no eva_splash_*.png in {source}")
