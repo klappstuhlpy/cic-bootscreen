@@ -1,7 +1,7 @@
 # How it works
 
-An overview. Addresses are offsets in `/dev/fs0`, the 128 MiB flash chip. The details and the evidence are in the linked files. **Nothing
-of this was run on a real unit.**
+An overview. Addresses are offsets in `/dev/fs0`, the 128 MiB flash chip. The details and the evidence are in the linked files. **Seen on one
+car only** (one F25): what ran there and what did not is in [safety.md](safety.md).
 
 ## The chain
 

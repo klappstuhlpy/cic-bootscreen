@@ -56,6 +56,9 @@ recovery() {
         sleep 30
         log "the unit is still running. Pull the stick, switch off, lock the car for 20 minutes"
     }
+    # For the menu (pages.h): a recovery test ended well here. The menu only runs in the normal system, so when it reads this, the unit has
+    # also come back. If it cannot be written, nothing else changes.
+    passed() { ( : > /mnt/hbuser/bootscreen/recovery-ok ) 2>/dev/null; }
     log "== recovery system. Do not switch off, do not use E-Sys, leave the stick in until the unit restarts"
     for i in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20; do     # hard disk
         [ -d /mnt/hbuser ] && break
@@ -75,6 +78,7 @@ recovery() {
     log "check: $code (3 = recovery mode, only then something is written)"
     if [ $code = 0 ] && [ -n "$tagtest" ]; then
         log "recovery test: the recovery system started and ran this stick, and the FPGA tag is back already. Nothing to write"
+        passed
         restart
         exit 0
     fi
@@ -91,6 +95,7 @@ recovery() {
         code=$?
         log "untest: $code (0 = done)"
         if [ $code = 0 ]; then
+            passed
             restart
             exit 0
         fi
@@ -102,6 +107,7 @@ recovery() {
         code=$?
         log "untest: $code (0 = done; other codes: docs/flasher.md, reason: packs/report.txt)"
         if [ $code = 0 ]; then
+            passed
             restart
             exit 0
         fi

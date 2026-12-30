@@ -24,6 +24,9 @@
 #ifndef RAM /* the PC test sets this at compile time; on the unit nothing can change it */
 #define RAM "/dev/shmem/bootscreen"
 #endif
+#ifndef TESTED
+#define TESTED "/mnt/hbuser/bootscreen/recovery-ok" /* made by stick.sh in the recovery system after a recovery test */
+#endif
 #define STATE RAM ".state"
 #define STICK RAM ".stick"    /* folder of the stick, written by stick.sh at every insertion */
 #define RUNSH RAM "-run.sh"
@@ -54,7 +57,7 @@ typedef struct {
 } Run;
 
 enum { PAGE_MAIN, PAGE_PACKS, PAGE_CONFIRM };
-enum { DO_MAIN, DO_PACKS, DO_PACK, DO_RESTORE, DO_TEST, DO_CHECK, DO_RESTART, DO_CLOSE, DO_YES };
+enum { DO_MAIN, DO_PACKS, DO_PACK, DO_RESTORE, DO_TEST, DO_CHECK, DO_RESTART, DO_CLOSE, DO_YES, DO_NOFIT };
 enum { TONE_TEXT, TONE_BAD, TONE_GOOD, TONE_BIG_BAD }; /* colour; BIG = in large letters */
 #define STILL_MS 700
 enum { STAY, QUIT, QUIT_RESTART };
@@ -90,6 +93,7 @@ static struct {
 } ui;
 
 static int spawn_ksh(char **argv); /* menu.c; returns the pid */
+static int screen_w, screen_h;     /* the display, set by menu.c; 0 = not known */
 
 /* ---- files and processes ---- */
 
@@ -171,6 +175,16 @@ static int valid_name(const char *s)
 }
 
 static int by_name(const void *a, const void *b) { return strcmp((const char *)a, (const char *)b); }
+
+/* 0 = the name ends in -WxH (the size of the picture it was made from) and the display has another size. Nothing to do with flashing: a
+ * pack has both screen sizes of the splash in it. */
+static int fits(const char *name)
+{
+    const char *s = strrchr(name, '-');
+    int w, h;
+    char c;
+    return !screen_w || !screen_h || !s || sscanf(s + 1, "%dx%d%c", &w, &h, &c) != 2 || (w == screen_w && h == screen_h);
+}
 
 /* PACKS on the stick, "" when it is not there */
 static void find_folder(char *folder)
@@ -390,6 +404,7 @@ static void confirm_page(void)
 {
     char text[NAME_MAX_ + 32];
     const char *yes = "YES, write it now";
+    struct stat st;
     switch (ui.ask_cmd) {
     case CMD_ARM:
         ui.title = "Recovery test";
@@ -423,7 +438,9 @@ static void confirm_page(void)
         ui.title = "Write a picture";
         snprintf(text, sizeof text, "Write: %s", strcmp(ui.ask_name, "stock") ? ui.ask_name : "the original picture");
         line(TONE_TEXT, text);
-        line(TONE_BAD, "Writing was never run on a car. It can brick. Charger on?");
+        if (strcmp(ui.ask_name, "stock") && stat(TESTED, &st))
+            line(TONE_BAD, "Recovery NOT TESTED on this unit"); /* a warning only */
+        line(TONE_BAD, "Run on one car only so far. It can brick. Charger on?");
         line(TONE_TEXT, "Wait for the result. Do not switch off, do not restart");
         line(TONE_TEXT, "Power failed? Start the unit, then insert the stick (again):");
         line(TONE_TEXT, "it should restore the original picture");
@@ -464,8 +481,10 @@ static void packs_page(void)
     ui.title = "Choose a picture";
     row(DO_MAIN, 0, "Back");
     for (i = 0; i < ui.npacks; ++i) {
-        snprintf(text, sizeof text, "%s%s", ui.packs[i], strcmp(ui.packs[i], now) ? "" : " (in flash)");
-        row(DO_PACK, i, text);
+        int ok = fits(ui.packs[i]);
+        snprintf(text, sizeof text, "%s%s", ui.packs[i],
+                 !strcmp(ui.packs[i], now) ? " (in flash)" : ok ? "" : " (does not fit this screen)");
+        row(ok ? DO_PACK : DO_NOFIT, i, text); /* DO_NOFIT: grey, a press does nothing */
     }
     if (ui.hidden) {
         snprintf(text, sizeof text, "%d not shown: too many, or bad name", ui.hidden);
@@ -552,8 +571,8 @@ static void ui_choose(int n)
     const Row *r = &ui.rows[n];
     if (n < 0 || n >= ui.nrows || !ui.knob)
         return;
-    if (ui.run.running && r->todo != DO_CLOSE)
-        return;
+    if (r->todo == DO_NOFIT || (ui.run.running && r->todo != DO_CLOSE))
+        return; /* DO_NOFIT: the cursor stays where it is */
     switch (r->todo) {
     case DO_MAIN: ui.page = PAGE_MAIN; break;
     case DO_PACKS: ui.page = PAGE_PACKS; find_packs(); break;

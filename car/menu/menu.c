@@ -344,6 +344,8 @@ static int screen_open(void) {
     g_w = dpi.xres;
     g_h = dpi.yres;
     say("display %dx%d", g_w, g_h);
+    screen_w = g_w;
+    screen_h = g_h;
     if ((rc = lmgrComponentConnect()) != 0) { say("lmgrComponentConnect %d", rc); return -1; }
     layer_clean();
     if ((rc = lmgrRegisterDisplayable(CID, g_w, g_h, 0)) != 0) { say("lmgrRegisterDisplayable %d", rc); lmgrComponentDisconnect(); return -1; }
@@ -441,7 +443,7 @@ static void paint(void) {
         int top = y + (i - first) * pitch, sc = 3;
         while (sc > 1 && text_w(t, sc) > bw - 16) sc--;
         rect(bx, top, bw, rh, i == ui.m.sel ? C_BAR : C_BARBG);
-        text((g_w - text_w(t, sc)) / 2, top + (rh - 7 * sc) / 2, t, sc, C_FG);
+        text((g_w - text_w(t, sc)) / 2, top + (rh - 7 * sc) / 2, t, sc, ui.rows[i].todo == DO_NOFIT ? C_DIM : C_FG);
     }
 }
 

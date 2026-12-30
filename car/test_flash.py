@@ -275,6 +275,26 @@ class Flash(unittest.TestCase):
         with open(self.packs + '/report.txt') as f:
             self.assertIn('OK: stock', f.read())
 
+    def test_remembers_the_written_pack(self):
+        """every pack tried reads the whole flash: the one written last is tried first, whatever its place in the alphabet"""
+        reads = {}
+        for name in ('one', 'two'):
+            self.reset()
+            self.assertEqual(self.run_sh('apply', name, 'yes'), 0, self.out)
+            self.assertEqual(self.run_sh('check'), 0, self.out)
+            reads[name] = self.calls['cmp']
+        self.assertEqual(reads['two'], reads['one'])
+        for bad in (b'one\n', b'gone\n', b'../one *\n', b'\0\xff', b''):          # stale or garbage: only costs time
+            put(self.dir + '/hdd/active', bad)
+            self.assertEqual(self.run_sh('check'), 0, self.out)
+            self.assertIn('Picture: two', self.out)
+        os.remove(self.dir + '/hdd/active')
+        os.mkdir(self.dir + '/hdd/active')                                          # cannot be written
+        self.assertEqual(self.run_sh('apply', 'one', 'yes'), 0, self.out)
+        self.assertEqual(self.starts(), 'one')
+        self.assertEqual(self.run_sh('check'), 0, self.out)
+        self.assertIn('Picture: one', self.out)
+
     def test_recovery_test(self):
         self.assertEqual(self.run_sh('arm', 'yes'), 3, self.out)
         self.assertIn('LEFT IN RECOVERY MODE', self.out)

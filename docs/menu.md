@@ -1,6 +1,7 @@
 # Bootscreen Swap: menu and USB stick
 
-On a real unit only the read and the recovery test have run (one F25). Everything else below was run in the emulator or on the PC only. The stick must be **FAT32**: with exFAT no menu appears.
+On a real unit (one F25) the read, the recovery test, one picture write and the restart have run. Restoring the original and writing from
+the recovery system have not; those were run in the emulator or on the PC only. The stick must be **FAT32**: with exFAT no menu appears.
 
 The menu is a small program on the stick. The unit starts it when the stick is inserted, it draws over the normal screen and is used with the
 iDrive knob. It lists the packs on the stick and starts `flash.sh` ([flasher.md](flasher.md)). It has no flash logic of its own. No plugin framework and no
@@ -30,14 +31,22 @@ Copy the content of `out/stick` to an empty FAT32 stick. It contains BMW data fr
 1. **Charger connected, ignition on.** The menu cannot keep the unit awake: no safe way to do that was found in the firmware parts looked at.
 2. Insert the stick when the unit is fully started. The menu comes up and first reads the flash (minutes, nothing is written).
 3. Turn to choose, press to confirm. The very first turn step may only wake the knob.
-4. `Recovery test` first, once, **with other ways in ready: telnet, and E-Sys with the firmware including the FPGA unit** ([Risk](safety.md#risk)). It is untested
-   that the unit starts the recovery system and that the stick works there. If it does not start, only the serial console or a chip
+4. `Recovery test` first, once, **with other ways in ready: telnet, and E-Sys with the firmware including the FPGA unit** ([Risk](safety.md#risk)). It has passed on one car
+   only, and that did not need the stick to write there. If it does not start, only the serial console or a chip
    programmer is left, also untested. The test clears the 4-byte FPGA tag and leaves the unit in recovery mode.
    Then `Restart the unit`, insert the stick (if it is still in: pull it and insert it again), wait. **Only if `recovery.txt` ends with `restarting`
    and the unit starts normally again, the test is passed.** `Restore the original picture` in the menu also ends recovery mode, but proves
    nothing about a later interruption. The test always ends with the original picture.
 5. `Choose a picture`, a picture, then turn to `YES, write it now` and press. The same for `Restore the original picture`. Wait for `DONE`, then
    `Restart the unit`.
+
+   A picture whose name ends in another size than the screen's (`-800x480` on a 1280x480 screen) is grey, says `does not fit this screen`
+   and cannot be chosen. A name without a size can always be chosen; if the screen size is not known, nothing is grey. The size in the name
+   is that of the picture the pack was made from: every pack holds a 1280x480 and an 800x480 splash made from it.
+
+   Before a picture is written, the page says `Recovery NOT TESTED on this unit` if no recovery test has ended well here (the stick in the
+   recovery system leaves `/mnt/hbuser/bootscreen/recovery-ok`). A warning only, and never shown for the original picture. A test passed with
+   a stick from before v0.1.0 left no file.
 
 | | |
 |---|---|
@@ -93,7 +102,7 @@ switched on, a restart is no new risk: the unit has already started once with wh
 
 ## In the recovery system
 
-On one real unit (F25) the script started there and found the stick. It has not yet had to write the flash there, and its restart did not show: if the screen stays black for 30 minutes, pull the stick, switch off and lock the car for 20 minutes.
+On one real unit (F25) the script started there and found the stick. It has not yet had to write the flash there, and its restart there did not show: if the screen stays black for 30 minutes, pull the stick, switch off and lock the car for 20 minutes.
 
 There is no menu. Insert the same stick after the start and wait. A stick that is already inserted at the start is not run (BMW's
 launcher, see below), so after a power failure pull it and insert it again. What happens then: if `flash.sh check` says "recovery mode" (3), the stick should write the
@@ -111,7 +120,7 @@ moment of the programming for sure. Once inserted: wait for the result, or remov
 ## How the unit starts the script
 
 Read from the code and the strings of BMW's `proc_scriptlauncher` (1123S, normal system; the recovery system has a build with the same
-label). Not tested on a unit.
+label). On one F25 the launcher did start it.
 
 - When a stick is inserted, it decodes `copie_scr.sh` to `/HBpersistence/copie_scr.sh` and starts it with `ksh`. The first argument is the folder of the stick.
 - It ignores sticks in the first 10 seconds after its own start. So a stick that is already in at the start is not run.
@@ -147,6 +156,8 @@ Emulator = the car's own HmiMain, `layermanager`, `ksh` and `cmp` (1123S Build 4
 | Every exit code, unknown codes, killed flasher, second start, menu closed and opened, damaged state file, double press, late turns, no knob, warnings that stay | `car/menu/test_menu.py`: the menu's logic and `run.sh`, fake `flash.sh` |
 | When the script restarts the unit and when not, second insertion, every case of the recovery part | `pc/test_build_stick.py` |
 | `layermanager` draws `splash_wide.png` of all 25 NBT packs and stock, every pixel equal | emulator, `cic test splash` of bmw-cic-emulator (commit 2797bf7) |
+| A written flash starts from BMW's boot loader and `layermanager` draws the new picture exactly | our own patched emulator, 2026-12-30 |
+| The launcher starts the script, the knob works, a picture is written (`DONE`), `Restart the unit` restarts it and it starts with that picture | one F25, 1123S Build 46, 2026-12-30. Reading the flash afterwards took about 7 minutes |
 
 ![all packs drawn by layermanager](images/layermanager-all.png)
 
@@ -156,15 +167,12 @@ IHDR, IDAT, IEND), and `pc/bootpack.py` allows no other.
 
 Not proven:
 
-- Anything on hardware, including the run time, whether the unit stays awake long enough, and whether the normal screen stays usable meanwhile.
+- On a car: restoring the original, and whether the unit stays awake long enough in other conditions than the one run.
 - That the menu finds the knob on other firmware than 1123S. The search is instmenu's. If it fails, nothing can be chosen.
-- A start from the changed flash: boot loader and unpacking of the changed image. The layermanager test takes the picture out of the pack.
 - `splash_narrow.png` (800x480): only decoded on the PC, never drawn by `layermanager`. The menu itself was only seen on 1280x480.
-- That the unit's own launcher starts the script, in either system. In the emulator it was started by hand.
 - Where the recovery system mounts the stick. The script takes the folder the launcher gives it, then looks in `/fs/usb0`, `/fs/usb1` and
   `/mnt/umass*`. If it finds nothing it does nothing, and `flash.sh` has to be started by hand (telnet).
-- That `restart` starts a real unit again, in either system.
-- Really writing flash from the menu: the fake `flashit` works on a file. The real one was run with `flash.sh` alone (flasher.md).
+- That `restart` starts a real unit again from the recovery system.
 
 ## Tests
 

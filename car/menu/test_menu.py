@@ -31,6 +31,7 @@ static void feed(int push) { im_event e; memset(&e, 0, sizeof e); e.pos = pos; e
 static void shown(void) { if (ui.fresh) feed(0); ui_drawn(ms); }
 /* one reading of the knob dt after the last one; draw: the screen is drawn after it */
 void t_event(int turn, int push, int dt, int draw) { pos += turn; ms += dt; feed(push); if (draw) shown(); }
+void t_screen(int w, int h) { screen_w = w; screen_h = h; }
 void t_start(int knob, int (*f)(char **)) { spawner = f; pos = 7; ui_start(knob); shown(); }
 int t_poll(void) { int r = ui_poll(); shown(); return r; }
 void t_turn(int n) { for (; n; n -= n > 0 ? 1 : -1) t_event(n > 0 ? 1 : -1, 0, step, 1); }
@@ -86,7 +87,7 @@ class Menu(unittest.TestCase):
         self.plan('echo "Picture: stock"; exit 0')
         self.write('glue.c', GLUE)
         subprocess.run(['gcc', '-std=gnu99', '-Wall', '-Wextra', '-Werror', '-Wno-unused-function', '-Wno-format-truncation',
-                        '-Wno-stringop-truncation', '-shared', '-fPIC', f'-DRAM="{d}/bootscreen"', '-I', HERE, d + '/glue.c', '-o',
+                        '-Wno-stringop-truncation', '-shared', '-fPIC', f'-DRAM="{d}/bootscreen"', f'-DTESTED="{d}/recovery-ok"', '-I', HERE, d + '/glue.c', '-o',
                         d + '/menu.so'], check=True)
 
     def write(self, name, text):
@@ -107,12 +108,13 @@ class Menu(unittest.TestCase):
         self.pids.append(pid)
         return pid
 
-    def open(self, knob=1):
+    def open(self, knob=1, screen=(0, 0)):
         """like the stick being inserted"""
         lib = shutil.copy(self.d + '/menu.so', f'{self.d}/menu{time.time()}.so')    # fresh static data each time
         self.ui = C.CDLL(lib)
         self.ui.t_line.restype = self.ui.t_row.restype = C.c_char_p
         self.callback = SPAWN(self.spawn)
+        self.ui.t_screen(*screen)
         self.ui.t_start(knob, self.callback)
 
     def lines(self):
@@ -176,7 +178,7 @@ class Menu(unittest.TestCase):
         self.press('nbt-m')
         lines = self.lines()
         self.assertIn('Write: nbt-m', lines)
-        self.assertTrue(any('never run on a car' in t and 'Charger' in t for t in lines))
+        self.assertTrue(any('one car only' in t and 'Charger' in t for t in lines))
         self.plan('echo "OK: written"; exit 0')
         self.press('YES')
         self.assertIn('Picture now: nbt-m', self.wait('DONE'))
@@ -188,6 +190,39 @@ class Menu(unittest.TestCase):
         self.press('YES')
         self.wait('Picture now: stock')
         self.assertEqual(self.calls()[2:], [f'{packs} apply stock yes|'])
+
+    def test_grey_other_screen_size(self):
+        for name in ('m-1280x480', 'm-800x480'):
+            os.makedirs(f'{self.d}/stick/packs/{name}')
+            open(f'{self.d}/stick/packs/{name}/manifest.txt', 'w').close()
+        self.open(screen=(1280, 480))
+        self.wait('Picture now: stock')
+        self.press('Choose a picture')
+        self.assertEqual(self.rows(), ['Back', 'alpina', 'm-1280x480', 'm-800x480 (does not fit this screen)', 'nbt-m'])
+        self.press('m-800x480')                                         # nothing happens, the cursor stays
+        self.assertEqual((self.ui.t_get(2), len(self.rows())), (3, 5))
+        self.assertEqual(len(self.calls()), 1)
+        self.press('m-1280x480')
+        self.assertIn('Write: m-1280x480', self.lines())
+        self.open()                                                     # size not known: nothing is grey
+        self.wait('Picture now: stock')
+        self.press('Choose a picture')
+        self.assertEqual(self.rows(), ['Back', 'alpina', 'm-1280x480', 'm-800x480', 'nbt-m'])
+
+    def test_recovery_not_tested(self):
+        warning = 'Recovery NOT TESTED on this unit'
+        self.ready()
+        self.press('Choose a picture')
+        self.press('nbt-m')
+        self.assertIn(warning, self.lines())
+        self.press('Cancel')
+        self.press('Restore')                                           # never on the way back to the original
+        self.assertNotIn(warning, self.lines())
+        self.press('Cancel')
+        self.write('recovery-ok', '')
+        self.press('Choose a picture')
+        self.press('nbt-m')
+        self.assertNotIn(warning, self.lines())
 
     def test_every_exit_code(self):
         good, off = 'The unit starts normally', 'DO NOT SWITCH OFF OR RESTART'

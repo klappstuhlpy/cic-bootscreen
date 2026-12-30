@@ -85,6 +85,7 @@ class Stick(unittest.TestCase):
                     (root / 'mnt/hbuser/bootscreen' / (name.split()[-1] + part)).write_bytes(data)
             (root / 'dev/fs0').write_bytes(b'p' * 0x40000 + fpga + b'behind it')
         for name, text in (files or {}).items():
+            (root / name).parent.mkdir(parents=True, exist_ok=True)
             (root / name).write_text(text)
         script = build_stick.transform((stick / 'copie_scr.sh').read_bytes()).decode()
         for path in ('/usr/bin/boot_BL.sh', '/fs/usb', '/mnt/umass', '/mnt/hbuser', '/dev/shmem/', '/dev/fs0'):
@@ -160,6 +161,28 @@ class Stick(unittest.TestCase):
             self.assertIn(f'check: {code}', self.log)
         self.assertEqual(self.run_stick(True, 3, broken=True), [])
         self.assertIn('Nothing was done', self.log)
+
+    @unittest.skipUnless(KSH, 'needs mksh')
+    def test_recovery_test_is_remembered(self):
+        def passed(*args, **kw):
+            self.calls = self.run_stick(True, *args, **kw)
+            return (self.root / 'mnt/hbuser/bootscreen/recovery-ok').is_file()
+
+        mark = {'mnt/hbuser/bootscreen/tagtest': ''}
+        esys = bytes(4) + FPGA[4:]
+        half = FPGA[:len(FPGA) // 2] + b'\xff' * (len(FPGA) // 2)
+        self.assertTrue(passed(0, files=mark))                          # BMW's system has put the tag back
+        self.assertTrue(passed(3, fpga=esys, files=mark))
+        self.assertTrue(passed(3, fpga=half, files=mark))
+        self.assertFalse(passed(3, fpga=esys, files=mark, apply=3))     # the test did not end well
+        self.assertFalse(passed(3))                                     # a repair after a cut off write is not a test
+        for code in (0, 1, 2, 4, 5):
+            self.assertFalse(passed(code))
+        self.assertFalse(passed(3, files=mark, broken=True))
+        self.run_stick(False, files=mark)                               # armed only: the normal system never sets it
+        self.assertFalse((self.root / 'mnt/hbuser/bootscreen/recovery-ok').exists())
+        self.assertFalse(passed(0, files={**mark, 'mnt/hbuser/bootscreen/recovery-ok/x': ''}))       # cannot be written:
+        self.assertEqual(self.calls, ['check', 'restart'])                                          # the same run
 
     @unittest.skipUnless(KSH, 'needs mksh')
     def test_menu(self):

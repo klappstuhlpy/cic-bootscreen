@@ -1,6 +1,7 @@
 # Documentation
 
-**Nothing in this project has run on a real unit.** Labels used in these files: *proven* (and how: read in the code, PC test, or emulator),
+**This project has run on one car only** (one F25: recovery test and one picture write; restore and recovery repair not yet, see
+[safety.md](safety.md)). Labels used in these files: *proven* (and how: read in the code, PC test, emulator, or that car),
 *inferred* (follows from evidence, never observed), *unknown*.
 
 | File | What it is for |

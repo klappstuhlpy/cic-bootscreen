@@ -10,12 +10,14 @@ stick writes the **original** picture back by itself.
 > **Danger: this can brick the unit.** It writes to the flash that the unit starts from. If the power fails or something goes wrong while it
 > writes, the unit may not start any more. If the recovery system does not start either, only the serial console or a chip programmer is
 > left. Read [Risk, recovery test and rules](docs/safety.md) first, connect a charger, and do the recovery test before you write a picture.
+>
+> **Tested on one car only** (one F25). Restoring the original and the repair from the recovery system have **not yet run on a car**.
 
 ## Supported cars
 
 | Car | Unit | Software | Status |
 |---|---|---|---|
-| BMW X3 F25 | CIC HIGH | 1123S Build 46 (HMI B1107-501-1123S) | read and **recovery test passed** (2026-12-30); picture write pending |
+| BMW X3 F25 | CIC HIGH | 1123S Build 46 (HMI B1107-501-1123S) | **one car**, 2026-12-30: recovery test passed, a picture was written and the unit started with it. Restore and recovery repair not yet run |
 | everything else | | | not tested |
 
 In every case the pictures must be packed from a flash dump of **that same unit**. If the flash differs from
@@ -29,7 +31,8 @@ There is no ready-made download: the pictures are packed on your PC, from the fl
 - A menu with your pictures. The one that is in the flash is marked.
 - Compares the flash with your backup first. Does not write if anything is different.
 - Saves the original, writes, compares, and shows the steps while it works.
-- Restores the original picture.
+- Restores the original picture (PC tests and emulator; not yet run on a car).
+- Greys out pictures made for another screen size, going by the `-WIDTHxHEIGHT` at the end of the name.
 - If power fails while it writes, the unit should start its recovery system, and the same stick should restore the original there. Do not rely on
   it blindly: run the recovery test in the menu first. It checks only that the recovery system starts and restores,
   not every way a write can be interrupted.
@@ -41,7 +44,7 @@ There is no ready-made download: the pictures are packed on your PC, from the fl
 ## Make the stick
 
 You need a CIC HIGH, a dump of its whole flash (`/dev/fs0`, 128 MiB), Python 3 (tested with 3.12 and 3.13), and an empty FAT32 USB stick. To build the
-menu: Linux or WSL, Docker, the QNX 6.3.2 SDK and the Docker image `bmw-cic-sh4-sdk:qnx632`.
+menu: Linux or WSL, Docker, the QNX 6.3.2 SDK and the Docker image `bmw-cic-sh4-sdk:qnx632`. This project has no tool that makes the dump.
 
 1. Pack the pictures:
 
@@ -70,7 +73,7 @@ menu: Linux or WSL, Docker, the QNX 6.3.2 SDK and the Docker image `bmw-cic-sh4-
 [there](docs/safety.md#before-the-first-test).
 
 1. Connect a charger, keep the ignition on, and wait until the CIC is fully up. The menu cannot keep the unit awake.
-2. Plug in the stick. The menu comes up and first reads the flash. This takes some minutes, nothing is written.
+2. Plug in the stick. The menu comes up and first reads the flash. This takes some minutes (about 7 was seen on the car), nothing is written.
 3. `Choose a picture`, choose one, then turn to `YES, write it now`, wait a second and press.
 4. Wait for `DONE`. **Do not switch off, do not restart, leave the stick in.**
 5. `Restart the unit`.

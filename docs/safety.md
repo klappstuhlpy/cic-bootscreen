@@ -1,7 +1,16 @@
 # Risk, recovery test and rules
 
-**It can brick the unit.** Read all of this before the first try. On one real unit (F25, 2026-12-30) the recovery test has passed. No
-boot picture has been written on a real unit yet.
+**It can brick the unit.** Read all of this before the first try. Everything seen on a car was seen on **one** F25 (1123S Build 46,
+2026-12-30):
+
+- the recovery test passed,
+- a picture (`bmw-m-1280x480`) was written from the menu and ended with `DONE`,
+- `Restart the unit` restarted it at once, and it started with the new picture,
+- inserted again, the stick showed `Picture now: bmw-m-1280x480`. Reading took about 7 minutes.
+
+**Not yet run on a car:** restoring the original picture (the same steps as a write; passed in the emulator and PC tests), and the stick
+writing the flash from the recovery system. The car ran the code before v0.1.0; what v0.1.0 changes ([CHANGELOG](../CHANGELOG.md)) has run
+on the PC only.
 
 ## Risk
 
@@ -30,14 +39,13 @@ In rare repair cases the original picture is written without recovery mode, and 
 
 Not proven:
 
-- Anything on a real unit, on any firmware version. The emulator tests used 1123S Build 46.
-- A start from a changed boot image. It was not tried in the emulator either.
+- Anything on another unit than that one, or on another firmware version than 1123S Build 46.
+- Restoring the original on a car.
 - That a partly erased or partly written FPGA sector also leads to the recovery system. If it does not, a power loss at that moment can
   brick the unit.
-- The real recovery system: that it starts, that it runs the stick, and that E-Sys or telnet work there.
-- That a real unit starts the script on the stick, also in the normal system.
-- `splash_narrow` (800x480): never drawn. Only `splash_wide` (1280x480) was, in the emulator.
-- That the flash sectors are not write protected.
+- That the stick can write the flash in the real recovery system, and that E-Sys or telnet work there.
+- `splash_narrow` (800x480): never drawn. Only `splash_wide` (1280x480) was, in the emulator and on the car.
+- That the flash sectors of another unit are not write protected.
 
 If the unit's `layermanager` cannot load the picture, it ends and draws nothing at all (seen in the emulator). The PC tool therefore only
 writes PNGs in the format of the original.
@@ -116,6 +124,11 @@ chmod 755 /dev/shmem/restart
 ```
 
 Do not write a picture if the test has not passed.
+
+When the stick ends a test in the recovery system, it leaves `/mnt/hbuser/bootscreen/recovery-ok` on the unit. Without that file the page
+that asks before a picture is written says `Recovery NOT TESTED on this unit`. It is a warning only: you can still confirm. A test that was
+only started, without the stick running in the recovery system, does not count. A test passed with a stick from before v0.1.0 left no file:
+run the test again.
 
 ## Rules
 

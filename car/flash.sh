@@ -1,5 +1,5 @@
 #!/bin/ksh
-# Writes a boot picture pack (docs/pack-format.md) into the flash of a CIC HIGH. Untested on hardware.
+# Writes a boot picture pack (docs/pack-format.md) into the flash of a CIC HIGH. Run on one car only, see docs/safety.md.
 #
 #   flash.sh PACKS check            read only: what is in the flash
 #   flash.sh PACKS apply NAME yes   write a pack; "stock" restores the original
@@ -343,7 +343,9 @@ find_active() {
     ACTIVE=stock CUR=${O}stock.chk
     in_flash "$CUR" && return 0
     CUR=$W/cur
-    for d in "$NAME" "$P"/*; do                 # ponytail: reads 7 MB of flash per pack; remember the last name if that is too slow
+    last=                                       # see remember
+    [ -f "$W/active" ] && read -r last < "$W/active"
+    for d in "$NAME" "$last" "$P"/*; do         # every pack tried reads 7 MB of flash
         d=${d##*/}
         [ "$d" != unit ] && [ "$d" != stock ] && pack_ok "$d" && cp "$P/$d/patched.bin" "$CUR" || continue
         if in_flash "$CUR"; then ACTIVE=$d; return 0; fi
@@ -353,6 +355,13 @@ find_active() {
         [ -f "$CUR" ] && in_flash "$CUR" && return 0
     done
     return 1
+}
+
+# The name of the pack written last, so that find_active tries it first. Only saves time: the flash is compared as for any other pack, and
+# if the file cannot be written, nothing else changes.
+remember() {
+    ( echo "$NAME" > "$W/active" ) 2>/dev/null
+    sync 2>/dev/null
 }
 
 # Copies of the pictures for find_active, made after the last refusal and before the first erase: last = in the flash now, next = to be
@@ -442,7 +451,7 @@ main() {
         new_picture
         if [ $STATE = intact ]; then
             at "$NEW.chk" "${O}fpga.chk"
-            if [ $POS = $END ]; then say "OK: $NAME is already in the flash."; exit 0; fi
+            if [ $POS = $END ]; then remember; say "OK: $NAME is already in the flash."; exit 0; fi
         fi
     fi
 
@@ -520,6 +529,7 @@ Put the stick with all packs in, also the one that was in the flash."
     say "Writing the FPGA sector back."
     disarm "$NEW.chk" || left "FAILED: the FPGA sector could not be written back"
     rm -f "$W/writing"
+    remember
     say "OK: $NAME is in the flash, recovery mode is off. Restart the unit to see it."
     exit 0
 }

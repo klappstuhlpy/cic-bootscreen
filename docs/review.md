@@ -1,7 +1,7 @@
 # For reviewers
 
-Thank you for looking at this. **Nothing here has run on a real unit**, and a mistake can brick one. The aim of a review is to find the mistake before
-the first test on hardware. Start with [how-it-works.md](how-it-works.md).
+Thank you for looking at this. **This has run on one car only**, and a mistake can brick a unit. The aim of a review is to find the mistake before
+it does. Start with [how-it-works.md](how-it-works.md).
 
 ## What is proven, and by what
 
@@ -16,6 +16,8 @@ the first test on hardware. Start with [how-it-works.md](how-it-works.md).
 | `flash.sh` works with the car's `ksh`, `cmp`, `flashit` and flash driver | emulator with an emulated flash chip, run separately from the menu |
 | The menu shows every exit code differently, and shows no unknown result as success | `car/menu/test_menu.py` |
 | The menu can be shown and used over the normal screen, with a fake flash | emulator, [menu.md](menu.md#proven-and-not-proven) |
+| A written flash starts from BMW's boot loader and holds the new picture, which `layermanager` draws exactly | our own patched emulator, 2026-12-30. The upstream bmw-cic-emulator cannot do this test (read in its source only) |
+| A picture write from the menu, the restart and the start with the new picture | one F25, 2026-12-30, [safety.md](safety.md) |
 
 ## What is only inferred
 
@@ -28,11 +30,9 @@ the first test on hardware. Start with [how-it-works.md](how-it-works.md).
 
 ## What was never tried
 
-- Anything on hardware: time needed, sleep, heat, a worn or write protected flash.
-- **A start from a changed boot image**, not even in the emulator. The picture was only taken out of the pack and given to `layermanager`.
-- **The recovery system** (at the time of this review it had never been started; since 2026-12-30 see safety.md): it was unknown where it mounts a stick, and whether the script,
-  telnet or E-Sys work there.
-- That the unit's own launcher starts `copie_scr.sh`. In the emulator the decoded script was started by hand.
+- Restoring the original picture on a car.
+- The stick writing the flash in the real recovery system (it did start there, and found the stick). Telnet and E-Sys there.
+- Sleep, heat, a worn or write protected flash, and any unit but one.
 - The 800x480 picture on the screen, the menu on an 800x480 unit, and any software version other than 1123S Build 46.
 - `flash.sh` with the real `flashit` **and** the menu together.
 
