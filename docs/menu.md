@@ -1,6 +1,6 @@
 # Bootscreen Swap: menu and USB stick
 
-**Never run on a real unit.** Everything below was run in the emulator or on the PC only, see "Proven and not proven".
+On a real unit only the read and the recovery test have run (one F25). Everything else below was run in the emulator or on the PC only. The stick must be **FAT32**: with exFAT no menu appears.
 
 The menu is a small program on the stick. The unit starts it when the stick is inserted, it draws over the normal screen and is used with the
 iDrive knob. It lists the packs on the stick and starts `flash.sh` ([flasher.md](flasher.md)). It has no flash logic of its own. No plugin framework and no
@@ -93,7 +93,7 @@ switched on, a restart is no new risk: the unit has already started once with wh
 
 ## In the recovery system
 
-**Untested on hardware**: neither that the unit starts the script there, nor where it mounts the stick.
+On one real unit (F25) the script started there and found the stick. It has not yet had to write the flash there, and its restart did not show: if the screen stays black for 30 minutes, pull the stick, switch off and lock the car for 20 minutes.
 
 There is no menu. Insert the same stick after the start and wait. A stick that is already inserted at the start is not run (BMW's
 launcher, see below), so after a power failure pull it and insert it again. What happens then: if `flash.sh check` says "recovery mode" (3), the stick should write the

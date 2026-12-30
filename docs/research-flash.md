@@ -204,7 +204,8 @@ Before the first write on the car:
 
 ## 6. Open points
 
-- The emergency system has never been started on this car. USB script, telnet and E-Sys there are untested.
+- The emergency system was started on this car once (recovery test, 2026-12-30): it ran the USB script and BMW's code put the FPGA tag back.
+  Telnet and E-Sys there are untested.
 - Every start of it runs `boot_BL.sh`: that deletes `/mnt/logistics/20101800.bst`, renames seven others (for example `20300000.bst` to
   `21300000.bst`) and deletes `/mnt/hbdata/IBA/swe1/*.zip` (PROVEN, script).
 - What a unit does with broken compressed data (hang or reboot loop).

@@ -1,6 +1,6 @@
 # Flasher (`car/flash.sh`)
 
-Runs on the unit under `/bin/ksh`. **Never run on a real unit.** Input: packs from `pc/bootpack.py` (`pack-format.md`).
+Runs on the unit under `/bin/ksh`. On a real unit only `check` and the recovery test have run (one F25). No picture has been written. Input: packs from `pc/bootpack.py` (`pack-format.md`).
 
 ```
 ksh flash.sh PACKS check            read only: state of the FPGA sector, picture in the flash
@@ -104,7 +104,7 @@ driver options of the recovery system were run. The hard disk was replaced by RA
 - `cmp` is copied to RAM before the first write, because the flash driver may unmount the flash file systems (`/mnt/EFS_RO`) when
   `/dev/fs0` is written (reported by isaacrivas10 from the driver code; not checked here).
 - When BMW's recovery system repairs the tag: two callers of the routine were found in its code, not what triggers them.
-- Nothing was written on hardware. The recovery system has never been started on this car. Do the recovery test (`arm`) first.
+- No erase and no picture write on hardware. The recovery test (`arm`, 4 bytes programmed) passed on one F25; do it first on every unit.
 - That no sector is write protected in the real chip. BMW's own programming application only uses the erase command, never the unlock
   command, and a script of the unit erases the FPGA sector with plain `flashit`. A protected FPGA sector would end with exit code 2
   before anything has changed, and so would a protected first picture sector (0x680000), after the FPGA sector is written back. **A

@@ -48,6 +48,14 @@ recovery() {
         echo $found
     }
     log() { echo "$*" >> "$stick/recovery.txt"; } 2>/dev/null       # only for the driver: a pulled stick must not stop anything
+    # On the first car (F25) the restart did not show: the screen stayed black until the car had gone to sleep.
+    restart() {
+        log "restarting"
+        sync 2>/dev/null
+        $S-restart
+        sleep 30
+        log "the unit is still running. Pull the stick, switch off, lock the car for 20 minutes"
+    }
     log "== recovery system. Do not switch off, do not use E-Sys, leave the stick in until the unit restarts"
     for i in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20; do     # hard disk
         [ -d /mnt/hbuser ] && break
@@ -67,9 +75,7 @@ recovery() {
     log "check: $code (3 = recovery mode, only then something is written)"
     if [ $code = 0 ] && [ -n "$tagtest" ]; then
         log "recovery test: the recovery system started and ran this stick, and the FPGA tag is back already. Nothing to write"
-        log "restarting"
-        sync 2>/dev/null
-        $S-restart
+        restart
         exit 0
     fi
     [ $code = 3 ] || exit 1
@@ -85,9 +91,7 @@ recovery() {
         code=$?
         log "untest: $code (0 = done)"
         if [ $code = 0 ]; then
-            log "restarting"
-            sync 2>/dev/null
-            $S-restart
+            restart
             exit 0
         fi
         found=$(sector)         # untest refused: the picture is unknown, it has to be written
@@ -98,9 +102,7 @@ recovery() {
         code=$?
         log "untest: $code (0 = done; other codes: docs/flasher.md, reason: packs/report.txt)"
         if [ $code = 0 ]; then
-            log "restarting"
-            sync 2>/dev/null
-            $S-restart
+            restart
             exit 0
         fi
         # untest only takes a complete picture. Refused in the middle of a picture write: the picture has to be written.
@@ -118,9 +120,7 @@ recovery() {
     code=$?
     log "apply stock: $code (0 = done; other codes: docs/flasher.md, reason: packs/report.txt)"
     [ $code = 0 ] || exit 1
-    log "restarting"
-    sync 2>/dev/null
-    $S-restart
+    restart
     exit 0
 }
 

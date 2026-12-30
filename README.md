@@ -15,7 +15,7 @@ stick writes the **original** picture back by itself.
 
 | Car | Unit | Software | Status |
 |---|---|---|---|
-| BMW X3 F25 | CIC HIGH | 1123S Build 46 (HMI B1107-501-1123S) | **car test pending**, only run in the emulator so far |
+| BMW X3 F25 | CIC HIGH | 1123S Build 46 (HMI B1107-501-1123S) | read and **recovery test passed** (2026-12-30); picture write pending |
 | everything else | | | not tested |
 
 In every case the pictures must be packed from a flash dump of **that same unit**. If the flash differs from

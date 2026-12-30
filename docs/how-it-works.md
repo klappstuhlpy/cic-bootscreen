@@ -103,7 +103,7 @@ Every step is described in [flasher.md](flasher.md#what-it-does).
 If the unit was interrupted, it should come up in the recovery system. That is a small complete system with the same script launcher for USB
 sticks. The same stick then runs `stick.sh`, part `recovery()`: only if `flash.sh check` says that the unit is in recovery mode, it writes the
 **original** picture, writes the FPGA sector back, and restarts. It leaves the flash alone if it looks like a programming by E-Sys has begun. The
-recovery system has never been started for this project. The menu has a recovery test for that reason.
+recovery system has been started on one unit only (F25, the recovery test). The menu has a recovery test for that reason.
 
 ## Stick and menu
 

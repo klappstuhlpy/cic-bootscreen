@@ -30,7 +30,7 @@ the first test on hardware. Start with [how-it-works.md](how-it-works.md).
 
 - Anything on hardware: time needed, sleep, heat, a worn or write protected flash.
 - **A start from a changed boot image**, not even in the emulator. The picture was only taken out of the pack and given to `layermanager`.
-- **The recovery system**: it was never started, neither on a unit nor in the emulator. So it is unknown where it mounts a stick, and whether the script,
+- **The recovery system** (at the time of this review it had never been started; since 2026-12-30 see safety.md): it was unknown where it mounts a stick, and whether the script,
   telnet or E-Sys work there.
 - That the unit's own launcher starts `copie_scr.sh`. In the emulator the decoded script was started by hand.
 - The 800x480 picture on the screen, the menu on an 800x480 unit, and any software version other than 1123S Build 46.

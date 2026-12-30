@@ -138,7 +138,7 @@ class Recovery(t.Flash):
         q = shlex.quote
         # how the script knows the recovery system, whichever it uses
         marker = next(m for m in ('/usr/bin/boot_BL.sh', '/usr/HBproject/Bootloader') if '-f ' + m in script)
-        script = script.replace('/bin/ksh ', KSH + ' ').replace('sleep 60', 'sleep 1')
+        script = script.replace('/bin/ksh ', KSH + ' ').replace('sleep 60', 'sleep 1').replace('sleep 30', 'sleep 0')
         for old, new in (('unset BOOT_DEV BOOT_WORK BOOT_LOCK BOOT_TOOLS',
                           'export ' + ' '.join('%s=%s' % (k, q(v)) for k, v in env.items() if k.startswith('BOOT_'))),
                          ('S=/dev/shmem/bootscreen', 'S=%s/ram-s' % self.dir), ('/mnt/hbuser', self.dir + '/hbuser'),

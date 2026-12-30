@@ -393,11 +393,11 @@ static void confirm_page(void)
     switch (ui.ask_cmd) {
     case CMD_ARM:
         ui.title = "Recovery test";
-        line(TONE_BAD, "A TEST that was never run on a car. Is the charger on?");
+        line(TONE_BAD, "A TEST, run on only one car so far. Is the charger on?");
         line(TONE_TEXT, "It clears the FPGA tag, not the picture");
         line(TONE_TEXT, "Next start: the recovery system. There is no menu in it");
         line(TONE_TEXT, "Then insert this stick (again). It should end recovery mode");
-        line(TONE_TEXT, "and restart the unit. The picture is not written (untested)");
+        line(TONE_TEXT, "and restart. Screen stays black? Lock the car 20 minutes");
         line(TONE_BAD, "Telnet and E-Sys ready, if it does not?");
         yes = "YES, switch recovery mode on";
         break;
@@ -405,7 +405,7 @@ static void confirm_page(void)
         ui.title = "Restart the unit";
         if (danger(&ui.run)) {
             line(TONE_BIG_BAD, "RECOVERY MODE IS ON");
-            line(TONE_TEXT, "The recovery system should start. It has no menu (untested)");
+            line(TONE_TEXT, "No menu there. Black for 30 min? Lock the car 20 minutes");
             line(TONE_TEXT, "Then pull this stick, insert it again and wait");
         } else {
             line(TONE_TEXT, "The unit restarts now");
@@ -423,7 +423,7 @@ static void confirm_page(void)
         ui.title = "Write a picture";
         snprintf(text, sizeof text, "Write: %s", strcmp(ui.ask_name, "stock") ? ui.ask_name : "the original picture");
         line(TONE_TEXT, text);
-        line(TONE_BAD, "Untested on hardware. It can brick the unit. Is the charger on?");
+        line(TONE_BAD, "Writing was never run on a car. It can brick. Charger on?");
         line(TONE_TEXT, "Wait for the result. Do not switch off, do not restart");
         line(TONE_TEXT, "Power failed? Start the unit, then insert the stick (again):");
         line(TONE_TEXT, "it should restore the original picture");

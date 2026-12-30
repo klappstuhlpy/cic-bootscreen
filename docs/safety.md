@@ -1,6 +1,7 @@
 # Risk, recovery test and rules
 
-**Never run on a real unit. It can brick the unit.** Read all of this before the first try.
+**It can brick the unit.** Read all of this before the first try. On one real unit (F25, 2026-12-30) the recovery test has passed. No
+boot picture has been written on a real unit yet.
 
 ## Risk
 
@@ -58,7 +59,15 @@ reports a bricked CIC after symlinking the splash and `chmod` on `/etc`. The cau
 
 ## Do the recovery test first
 
-It clears only the 4-byte tag of the FPGA sector, not the picture, as BMW's own programming does. But the recovery system was never started on this car:
+It clears only the 4-byte tag of the FPGA sector, not the picture, as BMW's own programming does.
+
+What the one run on a real unit showed (F25, 2026-12-30): the unit started the recovery system (screen `Bootloader`), the stick ran there,
+and BMW's code had put the tag back before the stick had to. The stick's restart did not show: the screen stayed black, and holding the
+volume knob did nothing. Locking the car for 20 minutes brought the normal system back. So, if the screen is still black 30 minutes after
+inserting the stick: pull it, read `recovery.txt` on a PC, then switch off and lock the car for 20 minutes. Not shown by that run: the stick
+writing the flash in the recovery system.
+
+Still, on another unit:
 
 - **If it does not start**, only the serial console or a chip programmer is left. Both are untested.
 - If it starts but does not run the stick, telnet or E-Sys **with the FPGA unit** may help. Have both ready before the test.
