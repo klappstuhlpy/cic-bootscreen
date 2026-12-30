@@ -31,7 +31,8 @@ it does. Start with [how-it-works.md](how-it-works.md).
 ## What was never tried
 
 - Restoring the original picture on a car.
-- The stick writing the flash in the real recovery system (it did start there, and found the stick). Telnet and E-Sys there.
+- The stick writing the flash in the recovery system of a real unit (it did start there, and found the stick; in isaacrivas10's emulator
+  it did write it, issue #1). Telnet and E-Sys there.
 - Sleep, heat, a worn or write protected flash, and any unit but one.
 - The 800x480 picture on the screen, the menu on an 800x480 unit, and any software version other than 1123S Build 46.
 - `flash.sh` with the real `flashit` **and** the menu together.

@@ -75,6 +75,12 @@ volume knob did nothing. Locking the car for 20 minutes brought the normal syste
 inserting the stick: pull it, read `recovery.txt` on a PC, then switch off and lock the car for 20 minutes. Not shown by that run: the stick
 writing the flash in the recovery system.
 
+Run by someone else, in an emulator only: isaacrivas10 ran the stick of `c03e32a` with BMW's recovery system from their own dump on an
+emulated flash chip ([issue #1](https://github.com/klappstuhlpy/cic-bootscreen/issues/1)). The stick ended well after a recovery test with
+the tag already back (wake-up reason 10), after one with the tag still cleared (reason 1: it wrote the FPGA sector back), and after a picture
+write cut off at one point (it wrote the original picture and the FPGA sector). With reasons 5, 10 and 42 BMW's code puts a cleared tag back,
+with reason 1 it does not, and with reason 10 it did not repair a fully erased sector. Some of the unit's hardware was a stand-in there.
+
 Still, on another unit:
 
 - **If it does not start**, only the serial console or a chip programmer is left. Both are untested.
