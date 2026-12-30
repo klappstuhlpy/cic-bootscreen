@@ -147,7 +147,8 @@ class Stick(unittest.TestCase):
         mark = {'mnt/hbuser/bootscreen/tagtest': ''}                                # a recovery test was started
         self.assertEqual(self.run_stick(True, 3, fpga=esys, files=mark), ['check', 'untest yes', 'restart'])     # ours: picture not touched
         cut = {**mark, 'mnt/hbuser/bootscreen/writing': ''}                        # cut off during a picture write: write the picture
-        self.assertEqual(self.run_stick(True, 3, fpga=esys, files=cut), ['check', 'apply stock yes', 'restart'])
+        self.assertEqual(self.run_stick(True, 3, fpga=esys, files=cut), ['check', 'untest yes', 'restart'])      # complete picture: not touched
+        self.assertEqual(self.run_stick(True, 3, fpga=esys, files=cut, apply=3), ['check', 'untest yes', 'apply stock yes'])
         self.assertEqual(self.run_stick(True, 3, fpga=esys, files=mark, apply=3), ['check', 'untest yes'])
         self.assertEqual(self.run_stick(True, 0, files=mark), ['check', 'restart'])  # BMW's system has put the tag back
         self.assertIn('the FPGA tag is back', self.log)

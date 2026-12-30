@@ -198,7 +198,7 @@ disarm() {
     done
     arm && return 1
     at "$1" "${O}fpga.chk"
-    [ $POS = $END ] && return 0
+    [ $POS = $END ] && { rm -f "$W/tagtest"; return 0; }
     [ $POS -ge $SPLASH1 ] && repair
     in_fpga $POS || broken "FAILED: the flash cannot be compared any more"
     return 1
@@ -229,7 +229,7 @@ repair() {
 }
 
 original_back() {
-    rm -f "$W/writing"
+    rm -f "$W/writing" "$W/tagtest"
     [ "$NAME" = stock ] && { say "OK: stock is in the flash, recovery mode is off."; exit 0; }
     say "FAILED: $NAME was not written. The original picture is in the flash, the unit starts normally."
     exit 2
@@ -486,7 +486,7 @@ Put the stick with all packs in, also the one that was in the flash."
                 # the picture sectors were not touched, so the FPGA sector alone brings the old state back
                 at "$CUR" "${O}fpga.chk"
                 [ $POS = $END ] || disarm "$CUR" && {
-                    rm -f "$W/writing"
+                    rm -f "$W/writing" "$W/tagtest"
                     say "FAILED: could not erase. The old picture is still there, the unit starts normally."
                     exit 2
                 }

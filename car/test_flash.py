@@ -228,7 +228,13 @@ class Flash(unittest.TestCase):
         with open(self.dev, 'rb') as f:
             return f.read()
 
-    def run_sh(self, *args, fault=None):
+    def run_sh(self, *args, **kw):
+        rc = self.run_sh_raw(*args, **kw)
+        if rc in (0, 2):                                # a good FPGA sector: the mark "4 zero bytes are ours" must not be left over
+            self.assertFalse(os.path.exists(self.dir + '/hdd/tagtest'), self.out)
+        return rc
+
+    def run_sh_raw(self, *args, fault=None):
         calls = tempfile.mkdtemp(dir=self.dir)
         env = {'PATH': '/bin', 'BOOT_DEV': self.dev, 'BOOT_WORK': self.dir + '/hdd', 'BOOT_LOCK': self.dir + '/lock',
                'BOOT_TOOLS': self.tools, 'CALLS': calls}
