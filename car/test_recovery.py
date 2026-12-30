@@ -108,8 +108,11 @@ class Recovery(t.Flash):
                 'BOOT_LOCK': self.dir + '/ram-s.lock', 'BOOT_TOOLS': self.tools, 'CALLS': calls, **extra}
 
     def apply(self, name='one', **extra):
+        return self.flasher('apply', name, 'yes', **extra)
+
+    def flasher(self, *args, **extra):
         os.makedirs(self.dir + '/hbuser', exist_ok=True)
-        p = subprocess.run([KSH, t.HERE + '/flash.sh', self.packs, 'apply', name, 'yes'], env=self.env(**extra), stdin=subprocess.DEVNULL,
+        p = subprocess.run([KSH, t.HERE + '/flash.sh', self.packs, *args], env=self.env(**extra), stdin=subprocess.DEVNULL,
                            stdout=subprocess.PIPE, stderr=subprocess.STDOUT, start_new_session=True, timeout=300)
         self.out = p.stdout.decode()
         return p.returncode
@@ -135,7 +138,7 @@ class Recovery(t.Flash):
         q = shlex.quote
         # how the script knows the recovery system, whichever it uses
         marker = next(m for m in ('/usr/bin/boot_BL.sh', '/usr/HBproject/Bootloader') if '-f ' + m in script)
-        script = script.replace('/bin/ksh ', KSH + ' ')
+        script = script.replace('/bin/ksh ', KSH + ' ').replace('sleep 60', 'sleep 1')
         for old, new in (('unset BOOT_DEV BOOT_WORK BOOT_LOCK BOOT_TOOLS',
                           'export ' + ' '.join('%s=%s' % (k, q(v)) for k, v in env.items() if k.startswith('BOOT_'))),
                          ('S=/dev/shmem/bootscreen', 'S=%s/ram-s' % self.dir), ('/mnt/hbuser', self.dir + '/hbuser'),
@@ -190,6 +193,17 @@ class Recovery(t.Flash):
         self.assertEqual(refused, [])
         # The tag is cleared before every erase and written last: never ".HDG" in front of a damaged FPGA image.
         self.assertEqual(header_alone, [])
+
+    def test_recovery_test_never_writes_the_picture(self):
+        """the stick goes in while the FPGA sector is being written back (half), or after a cut erase of it (empty)"""
+        for name, how, data in (('half', 0x60000, b'\xff' * (t.S // 2)), ('empty', 0x40000, b'\xff' * t.S)):
+            with self.subTest(name):
+                self.reset('one')
+                self.assertEqual(self.flasher('arm', 'yes'), 3, self.out)
+                self.power_off()
+                self.poke(how, data)
+                self.assertTrue(self.recovery_stick(), self.log())
+                self.assertEqual(self.starts(), 'one', self.log())
 
     def test_cut_again_during_recovery(self):
         for first in ('erase:3:131072:rand', 'write:2:131072:-'):

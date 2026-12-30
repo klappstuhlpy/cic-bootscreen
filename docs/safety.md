@@ -67,14 +67,17 @@ BMW's start script of the recovery system also changes files on every start: it 
 `/mnt/hbdata/IBA/swe1/*.zip`.
 
 1. Choose `Recovery test` and confirm. The menu must say `RECOVERY MODE IS ON`.
-2. `Restart the unit` in the menu, then insert the same stick (if it is still in: pull it and insert it again) and wait. There is no menu.
+2. `Restart the unit` in the menu, wait 2 to 3 minutes, so that BMW's system has finished whatever it writes, then insert the same stick (if it is still in: pull it and insert it again) and wait. There is no menu.
 3. The stick restarts the unit. If BMW's system has not put the tag back by itself, the stick first writes the FPGA sector back. The picture is not touched.
 
 Before you use E-Sys after a test in which the stick did not run: start the normal system and insert the stick once, so that the menu
 reads the flash. That removes the test's mark.
 
+If the stick seems to do nothing, restart the unit once before you do anything else: if BMW's system has put the tag back, the normal
+system starts. A repair by BMW's code can unmount the flash file system from which the unit's script launcher runs the stick.
+
 In the emulator BMW's recovery system did not put the tag back by itself: without the stick (or telnet, or the serial console) the unit
-stays in recovery mode.
+stays in recovery mode. On a real unit it may (docs/research-flash.md, section 4).
 
 ### Try the serial console first
 

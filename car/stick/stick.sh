@@ -76,6 +76,22 @@ recovery() {
     # BMW's programming does not erase the FPGA sector first, it only sets its first 4 bytes to 0 (docs/research-flash.md, section 4).
     # Exactly that = not our doing: hands off. The same if it cannot be compared.
     found=$(sector)
+    # Mark but no "writing": the picture was never touched. A half or empty FPGA sector is then BMW's repair at work, or our own erase that
+    # was cut off: wait, then write at most that sector. Never write the picture while BMW's code may be writing the flash.
+    if [ "$found" = ours ] && [ -n "$tagtest" ] && [ ! -f /mnt/hbuser/bootscreen/writing ]; then
+        log "the FPGA sector is not complete: waiting a minute, BMW's system may be putting it back"
+        sleep 60
+        ksh $S-flash.sh "$stick/packs" untest yes < /dev/null > /dev/null 2>&1
+        code=$?
+        log "untest: $code (0 = done)"
+        if [ $code = 0 ]; then
+            log "restarting"
+            sync 2>/dev/null
+            $S-restart
+            exit 0
+        fi
+        found=$(sector)         # untest refused: the picture is unknown, it has to be written
+    fi
     if [ "$found" = esys ] && [ -n "$tagtest" ]; then
         log "recovery test: writing the FPGA sector back"
         ksh $S-flash.sh "$stick/packs" untest yes < /dev/null > /dev/null 2>&1

@@ -451,6 +451,7 @@ main() {
     # the picture, which is complete, is never touched. Only the FPGA sector is written, with the same content BMW would write.
     if [ $CMD = untest ]; then
         [ $STATE = intact ] && { say "OK: recovery mode is off."; exit 0; }
+        [ $STATE = armed ] && STATE=partial     # empty sector (an erase of our own was cut off): only the sector is missing too
         [ $STATE = partial ] && find_active || left "REFUSED: not the state of a recovery test (nothing was written)."
         disarm "$CUR" || left "FAILED: the FPGA sector could not be written back"
         say "OK: recovery mode is off. The picture was not touched."

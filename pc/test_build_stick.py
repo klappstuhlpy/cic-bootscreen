@@ -150,6 +150,9 @@ class Stick(unittest.TestCase):
         self.assertEqual(self.run_stick(True, 3, fpga=esys, files=cut), ['check', 'untest yes', 'restart'])      # complete picture: not touched
         self.assertEqual(self.run_stick(True, 3, fpga=esys, files=cut, apply=3), ['check', 'untest yes', 'apply stock yes'])
         self.assertEqual(self.run_stick(True, 3, fpga=esys, files=mark, apply=3), ['check', 'untest yes'])
+        half = FPGA[:len(FPGA) // 2] + b'\xff' * (len(FPGA) // 2)                   # BMW's system is writing the sector back
+        self.assertEqual(self.run_stick(True, 3, fpga=half, files=mark), ['check', 'untest yes', 'restart'])     # picture not written
+        self.assertEqual(self.run_stick(True, 3, fpga=half, files=mark, apply=3), ['check', 'untest yes', 'apply stock yes'])
         self.assertEqual(self.run_stick(True, 0, files=mark), ['check', 'restart'])  # BMW's system has put the tag back
         self.assertIn('the FPGA tag is back', self.log)
         for code in (0, 1, 2, 4, 5, 127):                                           # not in recovery mode, or not known: hands off

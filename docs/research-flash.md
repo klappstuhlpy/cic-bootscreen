@@ -158,7 +158,12 @@ How BMW does it (code of `Bootloader` in the emergency image, corrected 2026-12-
 3. It then erases, writes and verifies the parts.
 4. The way back, `0x8107590` ("Try to restore FPGA", PROVEN): read the sector, put `.HDG` over the first 4 bytes **of what was read**, erase, write. If
    byte 4 is 0xff it gives up: "FPGA Erase, no restore Possible". If the first byte is already `.`, it does nothing. One of its
-   two callers waits first (argument 5000). When each of them runs is UNKNOWN.
+   two callers waits first (argument 5000). The restore request (`0x810785c`)
+   starts a 5 s timer and tries at once; the timer (`0x8107810`) is the second try, if the first found the sector erased. Its only sender is
+   `responseCheckProgDeps` (`0x80e3c34`), and only if BMW's check of the programming dependencies is OK: once at the start of the recovery
+   system for wake-up reasons 5, 10 or 42 (`0x816416c`), at the end of a programming, and on a hard reset in a KWP session. So a real unit
+   may put the tag back by itself; which wake-up reason it reports there is unknown. The check appears to look only at the list of installed
+   software units, not at the picture (found by isaacrivas10, issue 1; not checked again here).
 
 A script in fs0p3 does erase: `erase_FPGA`: `flashit -a 0x00040000 -e 0x000C0000`.
 
