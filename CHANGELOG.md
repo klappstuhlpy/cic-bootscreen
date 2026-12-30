@@ -10,6 +10,7 @@ First release: change the boot picture of a BMW CIC HIGH from a USB stick, with 
 - The flasher compares the flash with your own backup before it writes, compares afterwards, and can go on after an interruption.
 - PC tools that build the stick from a flash dump of your own unit. There is no ready-made download and no BMW data to share.
 - Pictures whose name ends in another size than the screen (`-WIDTHxHEIGHT`) are grey in the menu and cannot be chosen.
+- The original NBT boot pictures are in `bootscreens/nbt`, ready to build from.
 - A warning before a picture is written while no recovery test has passed on the unit.
 - Reading the flash after a write tries the picture written last first, so it no longer depends on where its name is in the alphabet.
 

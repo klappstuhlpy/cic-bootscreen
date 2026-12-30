@@ -50,8 +50,10 @@ menu: Linux or WSL, Docker, the QNX 6.3.2 SDK and the Docker image `bmw-cic-sh4-
 
    ```
    python -m pip install -r pc/requirements.txt
-   python pc/bootpack.py FS0.IMG out/packs my-picture.png path/to/nbt/images
+   python pc/bootpack.py FS0.IMG out/packs bootscreens/nbt
    ```
+
+   `bootscreens/nbt` holds the original NBT boot pictures (BMW's artwork, see [NOTICE](NOTICE)). You can add your own after it.
 
    `FS0.IMG` is the dump of **your** unit. Any picture works; it is scaled and centred on black. A folder means all NBT `eva_splash_*.png` files
    in it. You need at least one picture, and at most 28 fit in the menu. Format: [docs/pack-format.md](docs/pack-format.md).

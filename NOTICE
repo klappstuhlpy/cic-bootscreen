@@ -20,6 +20,7 @@ python-lzo (GPL-2.0) is used by pc/bootpack.py. It is installed separately with
 pip and is not bundled. The same is true for Pillow, which has its own license.
 
 BMW, MINI, ALPINA and the pictures and logos shown belong to their owners. This
-project is not affiliated with BMW. The repository contains no BMW data except
-the screenshots in docs/images. Packs, sticks and flash backups that you make
+project is not affiliated with BMW. The pictures in bootscreens/ are BMW's
+original NBT boot pictures. They remain BMW's property and are not covered by the license of this project. Apart from
+them and the screenshots in docs/images, the repository contains no BMW data. Packs, sticks and flash backups that you make
 contain BMW data from your own unit: do not share them.
